@@ -1,0 +1,54 @@
+name: Import DragonEnvironment package
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-dragon-environment
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out content repository
+        uses: actions/checkout@v4
+      - name: Retrieve source assets from DragonLR history
+        env:
+          SOURCE_COMMIT: 1c480ecd70b12d30553f476a2bf8a98fc0822061
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/SCPMisakiStar/DragonLR.git /tmp/DragonLR
+          git -C /tmp/DragonLR checkout "$SOURCE_COMMIT" --             port/android/app/src/main/assets/Extra/DragonEnvironment/mod.lua             port/android/app/src/main/assets/Extra/DragonEnvironment/Effects/mixkit-big-thunder-rumble-1297.wav             port/android/app/src/main/assets/Extra/DragonEnvironment/Effects/mixkit-distant-thunder-storm-explosion-1292.wav             port/android/app/src/main/assets/Extra/DragonEnvironment/Effects/mixkit-forest-rain-loop-1225.wav             port/android/app/src/main/assets/Extra/DragonEnvironment/Effects/mixkit-mid-strength-single-thunder-1298.wav             port/android/app/src/main/assets/Extra/DragonEnvironment/Effects/rain_ripples_loop_sheet_2048.png
+          mkdir -p mods/DragonEnvironment/Effects
+          cp /tmp/DragonLR/port/android/app/src/main/assets/Extra/DragonEnvironment/mod.lua mods/DragonEnvironment/
+          cp /tmp/DragonLR/port/android/app/src/main/assets/Extra/DragonEnvironment/Effects/* mods/DragonEnvironment/Effects/
+      - name: Verify package against manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, sys
+          root = pathlib.Path("mods/DragonEnvironment")
+          manifest = json.loads((root / "manifest.json").read_text())
+          for item in manifest["files"]:
+              path = root / item["path"]
+              data = path.read_bytes()
+              digest = hashlib.sha1(f"blob {len(data)}\\0".encode() + data).hexdigest()
+              if len(data) != item["size"] or digest != item["sha1"]:
+                  print(f"Integrity mismatch: {item['path']}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"OK {item['path']} ({len(data)} bytes)")
+          PY
+      - name: Commit imported assets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mods/DragonEnvironment
+          if git diff --cached --quiet; then
+            echo "Package already imported."
+          else
+            git commit -m "Import DragonEnvironment package assets"
+            git push
+          fi
