@@ -633,10 +633,10 @@ return {
             -- native sky and thunder untouched, but let this mod switch only
             -- that existing rain task according to the selected weather.
             environment.native_rain_control = in_battle
-            environment.native_rain_enabled = in_battle
-                and weather.current == "storm" and weather_scale > 0.0
+            environment.native_rain_intensity = in_battle and weather.current == "storm"
                 and setting("weather_enabled", CONFIG.weather.enabled) == true
-                and setting("rain_particles", true) == true
+                and setting("rain_particles", true) == true and weather_scale or 0.0
+            environment.native_rain_enabled = environment.native_rain_intensity > 0.0
             local accepted = bt3.environment(environment)
             if not accepted and not publish_failed then
                 log("native environment publication was rejected")
