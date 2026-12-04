@@ -598,12 +598,12 @@ return {
             log("time: " .. format_time(clock.hour) .. " (" .. phase .. ")")
         end
 
-        local changed = not frozen and environment_battle
+        local changed = not frozen and in_battle
             and update_weather(weather, clock.elapsed_hours) or nil
         if changed then begin_weather_transition(weather, changed, now) end
 
         local weather_scale, completed_weather
-        if not frozen and environment_battle then
+        if not frozen and in_battle then
             weather_scale, completed_weather = update_weather_transition(weather, now)
         elseif weather.transition ~= nil then
             weather_scale = weather.transition.scale or 1.0
