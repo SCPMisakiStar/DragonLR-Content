@@ -100,7 +100,7 @@ end
 -- Advance only during a confirmed battle. This clock is independent of the match timer.
 local function update_clock(clock, now, environment_battle)
     if type(now) ~= "number" then return end
-    if CONFIG.mode ~= "dynamic" or not in_battle then
+    if CONFIG.mode ~= "dynamic" or not environment_battle then
         clock.last_time = now -- discard menu/loading time instead of catching up on battle entry
         return
     end
@@ -429,7 +429,7 @@ return {
     name = "Dragon Environment",
     version = "0.3.3",
     author = "DragonLR community",
-    description = "Battle-only day/night lighting, dynamic weather, storm rain ambience, random thunder, particles and lightning.",
+    description = "Battle-only day/night lighting, dynamic weather, native 3D rain control, storm ambience, thunder and lightning.",
 
     settings = {
         { id = "freeze_environment", label = "Freeze time and weather", type = "toggle", default = false,
@@ -450,8 +450,8 @@ return {
           tip = "Adjusts the rain loop volume during storms." },
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
 
-        { id = "rain_particles", label = "3D rain particles", type = "toggle", default = true,
-          tip = "Rain streaks in the stage. Disable independently from glass effects." },
+        { id = "rain_particles", label = "Native 3D rain particles", type = "toggle", default = true,
+          tip = "Controls BT3 native rain on Ruined Earth; no additional rain particle system is created." },
         { id = "snow_particles", label = "3D snow particles", type = "toggle", default = true,
           tip = "Falling snow in the stage. Disable independently from glass effects." },
         { id = "rain_glass_drops", label = "Rain drops on camera glass", type = "toggle", default = true,
@@ -503,7 +503,7 @@ return {
         end
         if excluded_stage ~= previous_excluded_stage then
             if excluded_stage then
-                log("Ruined Earth detected; native sky, rain and thunder are left untouched")
+                log("Ruined Earth detected; native sky and thunder remain; Dragon Environment controls native 3D rain")
             elseif previous_excluded_stage then
                 log("left Ruined Earth; Dragon Environment resumed")
             end
@@ -521,7 +521,7 @@ return {
             log("time: " .. format_time(clock.hour) .. " (" .. phase .. ")")
         end
 
-        local changed = not frozen and environment_battle and update_weather(weather, clock.elapsed_hours) or nil
+        local changed = not frozen and in_battle and update_weather(weather, clock.elapsed_hours) or nil
         if changed then log("weather changed to " .. WEATHER_LABELS[changed]) end
 
         local flash, flash_started = 0.0, false
@@ -535,9 +535,18 @@ return {
         update_weather_audio(now, environment_battle, weather.current)
 
         if bt3 and bt3.environment then
-            local accepted = bt3.environment(native_environment_state(
+            local environment = native_environment_state(
                 clock.hour, phase, weather.current, environment_battle, flash
-            ))
+            )
+            -- Ruined Earth owns the game's original 3D rain task. Keep its
+            -- native sky and thunder untouched, but let this mod switch only
+            -- that existing rain task according to the selected weather.
+            environment.native_rain_control = excluded_stage
+            environment.native_rain_enabled = excluded_stage
+                and weather.current == "storm"
+                and setting("weather_enabled", CONFIG.weather.enabled) == true
+                and setting("rain_particles", true) == true
+            local accepted = bt3.environment(environment)
             if not accepted and not publish_failed then
                 log("native environment publication was rejected")
                 publish_failed = true
