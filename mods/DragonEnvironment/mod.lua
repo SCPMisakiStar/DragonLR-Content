@@ -98,7 +98,7 @@ end
 -- game.time is a monotonic clock in seconds supplied by the native mod API.
 -- Using it avoids assuming that every platform renders exactly 60 frames per second.
 -- Advance only during a confirmed battle. This clock is independent of the match timer.
-local function update_clock(clock, now, in_battle)
+local function update_clock(clock, now, environment_battle)
     if type(now) ~= "number" then return end
     if CONFIG.mode ~= "dynamic" or not in_battle then
         clock.last_time = now -- discard menu/loading time instead of catching up on battle entry
@@ -325,7 +325,11 @@ local weather = new_weather()
 local lightning = { next_at = nil, started_at = nil, duration = 0.0, peak = 0.0 }
 local previous_phase = time_phase(clock.hour)
 local previous_battle = false
+local previous_excluded_stage = false
 local started = false
+
+-- BT3 stage 0x0F is Ruined Earth: its native overcast sky, rain and thunder stay untouched.
+local RUINED_EARTH_STAGE = 0x0F
 local publish_failed = false
 
 local audio_state = { weather = nil, next_thunder = nil, rain_volume = nil }
@@ -463,6 +467,8 @@ return {
     on_frame = function(game)
         local now = type(game) == "table" and game.time or nil
         local in_battle = type(game) == "table" and game.battle == true
+        local excluded_stage = in_battle and game.stage == RUINED_EARTH_STAGE
+        local environment_battle = in_battle and not excluded_stage
         local panels_battle = type(game) == "table" and game.battle_panels == true
         local fighters_battle = type(game) == "table" and game.battle_fighters == true
 
@@ -495,8 +501,16 @@ return {
             end
             previous_battle = in_battle
         end
+        if excluded_stage ~= previous_excluded_stage then
+            if excluded_stage then
+                log("Ruined Earth detected; native sky, rain and thunder are left untouched")
+            elseif previous_excluded_stage then
+                log("left Ruined Earth; Dragon Environment resumed")
+            end
+            previous_excluded_stage = excluded_stage
+        end
 
-        if in_battle and not started then
+        if environment_battle and not started then
             log("started at " .. format_time(clock.hour) .. "; weather: " .. weather.current)
             started = true
         end
@@ -507,19 +521,22 @@ return {
             log("time: " .. format_time(clock.hour) .. " (" .. phase .. ")")
         end
 
-        local changed = not frozen and update_weather(weather, clock.elapsed_hours) or nil
+        local changed = not frozen and environment_battle and update_weather(weather, clock.elapsed_hours) or nil
         if changed then log("weather changed to " .. WEATHER_LABELS[changed]) end
 
         local flash, flash_started = 0.0, false
-        if not frozen then
+        if not frozen and environment_battle then
             flash, flash_started = update_lightning(lightning, now, weather.current)
+        else
+            lightning.next_at = nil
+            lightning.started_at = nil
         end
         if flash_started then log("lightning flash") end
-        update_weather_audio(now, in_battle, weather.current)
+        update_weather_audio(now, environment_battle, weather.current)
 
         if bt3 and bt3.environment then
             local accepted = bt3.environment(native_environment_state(
-                clock.hour, phase, weather.current, in_battle, flash
+                clock.hour, phase, weather.current, environment_battle, flash
             ))
             if not accepted and not publish_failed then
                 log("native environment publication was rejected")
