@@ -401,6 +401,7 @@ local lightning = { next_at = nil, started_at = nil, duration = 0.0, peak = 0.0 
 local previous_phase = time_phase(clock.hour)
 local previous_battle = false
 local previous_excluded_stage = false
+local previous_stage = nil
 local started = false
 
 -- BT3 stage 0x0F is Ruined Earth: its native overcast sky, rain and thunder stay untouched.
@@ -542,7 +543,17 @@ return {
     on_frame = function(game)
         local now = type(game) == "table" and game.time or nil
         local in_battle = type(game) == "table" and game.battle == true
-        local excluded_stage = in_battle and game.stage == RUINED_EARTH_STAGE
+        local current_stage = type(game) == "table" and type(game.stage) == "number"
+            and math.floor(game.stage) or nil
+        if in_battle and current_stage ~= nil then
+            if current_stage ~= previous_stage then
+                log(string.format("stage detected: id=0x%02X (%d)", current_stage, current_stage))
+                previous_stage = current_stage
+            end
+        elseif not in_battle then
+            previous_stage = nil
+        end
+        local excluded_stage = in_battle and current_stage == RUINED_EARTH_STAGE
         local environment_battle = in_battle and not excluded_stage
         local panels_battle = type(game) == "table" and game.battle_panels == true
         local fighters_battle = type(game) == "table" and game.battle_fighters == true
