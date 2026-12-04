@@ -200,9 +200,8 @@ local function begin_weather_transition(weather, target, now)
         duration = clamp(cfg.fade_out_min, 0.1, 120.0)
             + math.random() * math.max(0.0, clamp(cfg.fade_out_max, 0.1, 120.0)
                 - clamp(cfg.fade_out_min, 0.1, 120.0)),
+        scale = 1.0,
     }
-    log("weather transition started: " .. WEATHER_LABELS[weather.current]
-        .. " -> " .. WEATHER_LABELS[target])
     return true
 end
 
@@ -225,9 +224,11 @@ local function update_weather_transition(weather, now)
             local low = clamp(cfg.fade_in_min, 0.1, 120.0)
             local high = clamp(cfg.fade_in_max, low, 120.0)
             transition.duration = low + math.random() * (high - low)
+            transition.scale = 0.0
             return 0.0, nil
         end
-        return 1.0 - eased, nil
+        transition.scale = 1.0 - eased
+        return transition.scale, nil
     end
 
     if progress >= 1.0 then
@@ -235,7 +236,8 @@ local function update_weather_transition(weather, now)
         weather.transition = nil
         return 1.0, completed
     end
-    return eased, nil
+    transition.scale = eased
+    return transition.scale, nil
 end
 
 local function log(message)
@@ -600,7 +602,15 @@ return {
             and update_weather(weather, clock.elapsed_hours) or nil
         if changed then begin_weather_transition(weather, changed, now) end
 
-        local weather_scale, completed_weather = update_weather_transition(weather, now)
+        local weather_scale, completed_weather
+        if not frozen and environment_battle then
+            weather_scale, completed_weather = update_weather_transition(weather, now)
+        elseif weather.transition ~= nil then
+            weather_scale = weather.transition.scale or 1.0
+            if type(now) == "number" then weather.transition.started_at = now end
+        else
+            weather_scale = 1.0
+        end
         if completed_weather then
             log("weather transition completed: " .. WEATHER_LABELS[completed_weather])
         end
