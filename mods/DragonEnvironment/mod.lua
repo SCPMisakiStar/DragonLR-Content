@@ -451,7 +451,7 @@ return {
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
 
         { id = "rain_particles", label = "Native 3D rain particles", type = "toggle", default = true,
-          tip = "Controls BT3 native rain on Ruined Earth; no additional rain particle system is created." },
+          tip = "Controls BT3 native rain. Other stages can use it after you have visited Ruined Earth once; no extra particle system is created." },
         { id = "snow_particles", label = "3D snow particles", type = "toggle", default = true,
           tip = "Falling snow in the stage. Disable independently from glass effects." },
         { id = "rain_glass_drops", label = "Rain drops on camera glass", type = "toggle", default = true,
@@ -541,8 +541,8 @@ return {
             -- Ruined Earth owns the game's original 3D rain task. Keep its
             -- native sky and thunder untouched, but let this mod switch only
             -- that existing rain task according to the selected weather.
-            environment.native_rain_control = excluded_stage
-            environment.native_rain_enabled = excluded_stage
+            environment.native_rain_control = in_battle
+            environment.native_rain_enabled = in_battle
                 and weather.current == "storm"
                 and setting("weather_enabled", CONFIG.weather.enabled) == true
                 and setting("rain_particles", true) == true
