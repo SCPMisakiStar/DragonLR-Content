@@ -1,4 +1,4 @@
--- Dragon Environment v0.3.2
+-- Dragon Environment v0.3.3
 -- Cross-platform Lua visual environment layer for DragonLR.
 -- Uses the native environment API from on_frame; visual changes are applied by scene shaders.
 -- No HUD overlays are used; the fight simulation is never changed.
@@ -27,7 +27,6 @@ local CONFIG = {
             sunny = 45.0,
             partly_cloudy = 15.0,
             cloudy = 12.0,
-            rain = 14.0,
             storm = 7.0,
             fog = 4.0,
             snow = 3.0, -- weather state
@@ -36,15 +35,14 @@ local CONFIG = {
 }
 
 local WEATHER_ORDER = {
-    "sunny", "partly_cloudy", "cloudy", "rain", "storm", "fog", "snow"
+    "sunny", "partly_cloudy", "cloudy", "storm", "fog", "snow"
 }
 
-local PRECIPITATION = { rain = true, storm = true, snow = true }
+local PRECIPITATION = { storm = true, snow = true }
 local WEATHER_LABELS = {
     sunny = "sunny",
     partly_cloudy = "partly cloudy",
     cloudy = "cloudy",
-    rain = "rain",
     storm = "storm",
     fog = "fog",
     snow = "snow",
@@ -240,8 +238,6 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         native_weather, intensity = "cloudy", 0.18
     elseif weather_name == "cloudy" then
         native_weather, intensity = "cloudy", 0.42
-    elseif weather_name == "rain" then
-        native_weather, intensity = "rain", 0.58
     elseif weather_name == "storm" then
         native_weather, intensity = "storm", 0.88
     elseif weather_name == "snow" then
@@ -252,7 +248,6 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
     if not weather_enabled then native_weather, intensity = "clear", 0.0 end
     local fog_density = weather_enabled and (weather_name == "fog" and 1.0
         or weather_name == "cloudy" and 0.24
-        or weather_name == "rain" and 0.52
         or weather_name == "storm" and 0.78
         or weather_name == "snow" and 0.34 or 0.0) or 0.0
     local strength = clamp(setting("visual_strength", 70), 0, 100) / 100.0
@@ -268,8 +263,8 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
 
     -- Overcast weather hides direct sunlight and cools/dims the whole scene,
     -- including sky geometry, without changing the in-game clock.
-    local overcast = weather_name == "cloudy" or weather_name == "rain"
-        or weather_name == "storm" or weather_name == "snow"
+    local overcast = weather_name == "cloudy" or weather_name == "storm"
+        or weather_name == "snow"
     if overcast then
         ambient = {
             r = ambient.r * 0.82,
@@ -311,17 +306,16 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
                 or weather_name == "fog" and { r = 0.62, g = 0.66, b = 0.70 }
                 or { r = 0.72, g = 0.74, b = 0.76 },
             start = weather_name == "fog" and 8.0 or weather_name == "storm" and 28.0
-                or weather_name == "rain" and 48.0 or weather_name == "snow" and 40.0
+                or weather_name == "snow" and 40.0
                 or weather_name == "cloudy" and 80.0 or 120.0,
             finish = weather_name == "fog" and 180.0 or weather_name == "storm" and 360.0
-                or weather_name == "rain" and 520.0 or weather_name == "snow" and 480.0
+                or weather_name == "snow" and 480.0
                 or weather_name == "cloudy" and 700.0 or 900.0,
             density = fog_density,
         },
         weather = native_weather,
         intensity = intensity,
-        ripple_rate = clamp(setting("rain_ripple_rate", 100), 0, 100),
-        wind = { x = weather_name == "storm" and 0.92 or weather_name == "rain" and 0.42
+        wind = { x = weather_name == "storm" and 0.92
             or weather_name == "snow" and 0.16 or weather_name == "cloudy" and 0.08 or 0.04, y = 0.0 },
     }
 end
@@ -344,7 +338,7 @@ local THUNDER_FILES = {
 local function update_weather_audio(now, in_battle, weather_name)
     local enabled = setting("weather_audio", true) == true
     local rain_volume = clamp(setting("rain_volume", 100), 0, 100) / 100.0
-    local precipitation = weather_name == "rain" or weather_name == "storm"
+    local precipitation = weather_name == "storm"
     if not in_battle or not enabled then
         if audio_state.weather ~= nil then
             bt3.audio_stop()
@@ -429,9 +423,9 @@ end
 
 return {
     name = "Dragon Environment",
-    version = "0.3.2",
+    version = "0.3.3",
     author = "DragonLR community",
-    description = "Battle-only day/night lighting, dynamic weather, rain and storm ambience, random thunder, particles and lightning.",
+    description = "Battle-only day/night lighting, dynamic weather, storm rain ambience, random thunder, particles and lightning.",
 
     settings = {
         { id = "freeze_environment", label = "Freeze time and weather", type = "toggle", default = false,
@@ -442,17 +436,16 @@ return {
         { id = "manual_hour", label = "Manual time (hour)", type = "slider", min = 0, max = 23.75, step = 0.25, default = 8,
           tip = "Set the time from 00:00 to 23:45. Used in Manual mode." },
         { id = "manual_weather", label = "Manual weather", type = "choice",
-          choices = { "Sunny", "Partly cloudy", "Cloudy", "Rain", "Storm", "Fog", "Snow" }, default = 1,
+          choices = { "Sunny", "Partly cloudy", "Cloudy", "Storm", "Fog", "Snow" }, default = 1,
           tip = "Choose the weather independently from the time. Used in Manual mode." },
         { id = "day_night", label = "3D day/night lighting", type = "toggle", default = true },
         { id = "weather_enabled", label = "Weather fog response", type = "toggle", default = true },
-        { id = "weather_audio", label = "Rain and storm audio", type = "toggle", default = true,
-          tip = "The same rain ambience plays during rain and storms; thunder plays only during storms." },
-        { id = "rain_volume", label = "Rain ambience volume", type = "slider", min = 0, max = 100, step = 5, default = 100,
-          tip = "Adjusts the rain loop volume in both rain and storm weather." },
+        { id = "weather_audio", label = "Storm ambience and thunder audio", type = "toggle", default = true,
+          tip = "Rain ambience and thunder play only during storms." },
+        { id = "rain_volume", label = "Storm rain ambience volume", type = "slider", min = 0, max = 100, step = 5, default = 100,
+          tip = "Adjusts the rain loop volume during storms." },
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
-        { id = "rain_ripple_rate", label = "Ground rain ripple rate", type = "slider", min = 0, max = 100, step = 1, default = 100,
-          tip = "Keeps 3D ground impacts active during rain and storms. Reduce the spawn rate for lower-powered devices; 0 stops new impacts." },
+
         { id = "rain_particles", label = "3D rain particles", type = "toggle", default = true,
           tip = "Rain streaks in the stage. Disable independently from glass effects." },
         { id = "snow_particles", label = "3D snow particles", type = "toggle", default = true,
