@@ -31,6 +31,13 @@ local CONFIG = {
             fog = 4.0,
             snow = 3.0, -- weather state
         },
+        transitions = {
+            enabled = true,
+            fade_out_min = 7.0,
+            fade_out_max = 13.0,
+            fade_in_min = 9.0,
+            fade_in_max = 17.0,
+        },
     },
 }
 
@@ -153,12 +160,13 @@ local function new_weather()
         current = selected,
         next_roll_hour = interval,
         last_precipitation_hour = -math.huge,
+        transition = nil,
     }
 end
 
 local function update_weather(weather, elapsed_hours)
     if CONFIG.mode ~= "dynamic" or not setting("weather_enabled", CONFIG.weather.enabled) then return nil end
-    if elapsed_hours < weather.next_roll_hour then return nil end
+    if weather.transition ~= nil or elapsed_hours < weather.next_roll_hour then return nil end
 
     local interval = clamp(CONFIG.weather.check_interval_hours, 1.0, 240.0)
     weather.next_roll_hour = elapsed_hours + interval
@@ -166,12 +174,68 @@ local function update_weather(weather, elapsed_hours)
     local cooldown = clamp(CONFIG.weather.precipitation_cooldown_hours, 0.0, 240.0)
     local blocked = elapsed_hours - weather.last_precipitation_hour < cooldown
     local selected = roll_weather(blocked)
-    local previous = weather.current
-    weather.current = selected
 
     if PRECIPITATION[selected] then weather.last_precipitation_hour = elapsed_hours end
-    if selected ~= previous then return selected end
+    if selected ~= weather.current then return selected end
     return nil
+end
+
+-- Weather types are discrete in the native API, so transition through a neutral
+-- intensity: fade the outgoing weather to zero, switch its type, then fade the
+-- incoming weather up. This avoids a visible pop in fog, color grading and
+-- environment intensity without replacing BT3's original particle systems.
+local function begin_weather_transition(weather, target, now)
+    if target == nil or target == weather.current or weather.transition ~= nil then return false end
+    if not CONFIG.weather.transitions.enabled or type(now) ~= "number" then
+        weather.current = target
+        weather.transition = nil
+        return true
+    end
+
+    local cfg = CONFIG.weather.transitions
+    weather.transition = {
+        target = target,
+        phase = "out",
+        started_at = now,
+        duration = clamp(cfg.fade_out_min, 0.1, 120.0)
+            + math.random() * math.max(0.0, clamp(cfg.fade_out_max, 0.1, 120.0)
+                - clamp(cfg.fade_out_min, 0.1, 120.0)),
+    }
+    log("weather transition started: " .. WEATHER_LABELS[weather.current]
+        .. " -> " .. WEATHER_LABELS[target])
+    return true
+end
+
+local function update_weather_transition(weather, now)
+    local transition = weather.transition
+    if transition == nil then return 1.0, nil end
+    if type(now) ~= "number" then return 1.0, nil end
+
+    local elapsed = math.max(0.0, now - transition.started_at)
+    local progress = clamp(elapsed / math.max(0.1, transition.duration), 0.0, 1.0)
+    -- Smoothstep keeps the start and end of each fade from feeling mechanical.
+    local eased = progress * progress * (3.0 - 2.0 * progress)
+
+    if transition.phase == "out" then
+        if progress >= 1.0 then
+            weather.current = transition.target
+            transition.phase = "in"
+            transition.started_at = now
+            local cfg = CONFIG.weather.transitions
+            local low = clamp(cfg.fade_in_min, 0.1, 120.0)
+            local high = clamp(cfg.fade_in_max, low, 120.0)
+            transition.duration = low + math.random() * (high - low)
+            return 0.0, nil
+        end
+        return 1.0 - eased, nil
+    end
+
+    if progress >= 1.0 then
+        local completed = transition.target
+        weather.transition = nil
+        return 1.0, completed
+    end
+    return eased, nil
 end
 
 local function log(message)
@@ -230,8 +294,9 @@ local function lighting_at_hour(hour)
         mix_color(left.sun, right.sun, t)
 end
 
-local function native_environment_state(hour, phase, weather_name, enabled, lightning_strength)
+local function native_environment_state(hour, phase, weather_name, enabled, lightning_strength, weather_scale)
     local ambient, sun = lighting_at_hour(hour)
+    weather_scale = clamp(weather_scale or 1.0, 0.0, 1.0)
 
     local native_weather, intensity = "clear", 0.0
     if weather_name == "partly_cloudy" then
@@ -246,10 +311,12 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
 
     local weather_enabled = setting("weather_enabled", CONFIG.weather.enabled)
     if not weather_enabled then native_weather, intensity = "clear", 0.0 end
+    intensity = intensity * weather_scale
     local fog_density = weather_enabled and (weather_name == "fog" and 1.0
         or weather_name == "cloudy" and 0.24
         or weather_name == "storm" and 0.78
         or weather_name == "snow" and 0.34 or 0.0) or 0.0
+    fog_density = fog_density * weather_scale
     local strength = clamp(setting("visual_strength", 70), 0, 100) / 100.0
     if not setting("day_night", true) then
         ambient = { r = 1.0, g = 1.0, b = 1.0 }
@@ -266,12 +333,17 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
     local overcast = weather_name == "cloudy" or weather_name == "storm"
         or weather_name == "snow"
     if overcast then
+        local overcast_mix = weather_scale
         ambient = {
-            r = ambient.r * 0.82,
-            g = ambient.g * 0.84,
-            b = ambient.b * 0.88,
+            r = ambient.r * (1.0 - 0.18 * overcast_mix),
+            g = ambient.g * (1.0 - 0.16 * overcast_mix),
+            b = ambient.b * (1.0 - 0.12 * overcast_mix),
         }
-        sun = { r = 0.0, g = 0.0, b = 0.0 }
+        sun = {
+            r = sun.r * (1.0 - overcast_mix),
+            g = sun.g * (1.0 - overcast_mix),
+            b = sun.b * (1.0 - overcast_mix),
+        }
     end
 
     -- Night darkness is part of the continuous color curve above; do not
@@ -315,8 +387,9 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         },
         weather = native_weather,
         intensity = intensity,
-        wind = { x = weather_name == "storm" and 0.92
-            or weather_name == "snow" and 0.16 or weather_name == "cloudy" and 0.08 or 0.04, y = 0.0 },
+        wind = { x = 0.04 + ((weather_name == "storm" and 0.92
+            or weather_name == "snow" and 0.16 or weather_name == "cloudy" and 0.08 or 0.04) - 0.04)
+            * weather_scale, y = 0.0 },
     }
 end
 
@@ -427,7 +500,7 @@ end
 
 return {
     name = "Dragon Environment",
-    version = "0.3.3",
+    version = "0.3.4",
     author = "DragonLR community",
     description = "Battle-only day/night lighting, dynamic weather, native 3D rain control, storm ambience, thunder and lightning.",
 
@@ -485,11 +558,13 @@ return {
         elseif CONFIG.mode == "manual" then
             clock.hour = valid_hour(setting("manual_hour", CONFIG.start_hour))
             local selected_weather = WEATHER_ORDER[math.floor(clamp(setting("manual_weather", 1), 1, #WEATHER_ORDER))]
-            if selected_weather then weather.current = selected_weather end
+            if selected_weather and selected_weather ~= weather.current and weather.transition == nil then
+                begin_weather_transition(weather, selected_weather, now)
+            end
             lightning.next_at = nil
             lightning.started_at = nil
         else
-            update_clock(clock, now, in_battle)
+            update_clock(clock, now, environment_battle)
         end
 
         if in_battle ~= previous_battle then
@@ -521,8 +596,14 @@ return {
             log("time: " .. format_time(clock.hour) .. " (" .. phase .. ")")
         end
 
-        local changed = not frozen and in_battle and update_weather(weather, clock.elapsed_hours) or nil
-        if changed then log("weather changed to " .. WEATHER_LABELS[changed]) end
+        local changed = not frozen and environment_battle
+            and update_weather(weather, clock.elapsed_hours) or nil
+        if changed then begin_weather_transition(weather, changed, now) end
+
+        local weather_scale, completed_weather = update_weather_transition(weather, now)
+        if completed_weather then
+            log("weather transition completed: " .. WEATHER_LABELS[completed_weather])
+        end
 
         local flash, flash_started = 0.0, false
         if not frozen and environment_battle then
@@ -536,14 +617,14 @@ return {
 
         if bt3 and bt3.environment then
             local environment = native_environment_state(
-                clock.hour, phase, weather.current, environment_battle, flash
+                clock.hour, phase, weather.current, environment_battle, flash, weather_scale
             )
             -- Ruined Earth owns the game's original 3D rain task. Keep its
             -- native sky and thunder untouched, but let this mod switch only
             -- that existing rain task according to the selected weather.
             environment.native_rain_control = in_battle
             environment.native_rain_enabled = in_battle
-                and weather.current == "storm"
+                and weather.current == "storm" and weather_scale > 0.0
                 and setting("weather_enabled", CONFIG.weather.enabled) == true
                 and setting("rain_particles", true) == true
             local accepted = bt3.environment(environment)
