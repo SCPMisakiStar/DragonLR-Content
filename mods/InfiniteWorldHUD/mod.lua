@@ -1,26 +1,21 @@
--- Infinite World HUD: el HUD de combate de Dragon Ball Z: Infinite World dibujado sobre la imagen, en lugar de los
--- medidores del juego (docs/port/mods.md).
---
--- Todo el diseño está medido sobre la captura de referencia (375 x 281 px) y se escala a la altura del HUD, así que
--- se ve igual en 4:3 y en 16:9 (en 16:9 el diseño queda centrado, con la proporción de la captura).
--- Cada lado, desde su esquina hacia el centro:
---   - el retrato del luchador en una ventana oscura, dentro de una placa de acero con base en media luna;
---   - la barra de vida verde en su ranura, sobre la placa superior;
---   - 7 celdas pequeñas sobre la barra (barras de vida de reserva; verdes las que quedan, la penúltima amarilla y la última roja);
---   - 5 celdas inclinadas de ki bajo la barra: cada una se carga de abajo hacia arriba, una tras otra;
--- y en el centro el emblema redondo con el símbolo de infinito (sin límite de tiempo) o el tiempo que queda.
--- El lado derecho es el espejo exacto del izquierdo.
---
--- Añadido (no está en la captura, pero el juego lo necesita al ocultar sus medidores): bajo el marco, la bandeja del equipo,
--- (modos Tag / 5VS5), y los modificadores de estado junto al emblema. Se pueden desactivar en los ajustes.
+-- Infinite World HUD (rework): el marco son tres PNG del mismo lienzo (2172 x 724) que encajan superpuestos.
+-- Capas de atrás hacia delante:
+--   iw_fondo.png   fondo azul de la ventana del personaje
+--   retrato        recortado a la forma de la ventana (tabla WIN)
+--   iw_ventana.png cristal semitransparente: queda POR ENCIMA del retrato
+--   iw_tag.png     acople del equipo y de la barra Tag (solo en modos por equipos)
+--   iw_marco.png   el marco metálico
+-- y encima del marco: vida (marco rojo del concepto), 10 barras de ki (morado) y 7 indicadores de reserva (verdes).
+-- Todas las coordenadas de este archivo están en píxeles del lienzo ORIGINAL (2172 x 724), así que se pueden medir
+-- directamente sobre la imagen de concepto. El lado derecho es el espejo del izquierdo.
 
-local sin, cos, floor, ceil, min, max, abs, pi = math.sin, math.cos, math.floor, math.ceil, math.min, math.max, math.abs, math.pi
+local sin, cos, floor, min, max, abs, pi = math.sin, math.cos, math.floor, math.min, math.max, math.abs, math.pi
 local function clamp01(v) return v < 0 and 0 or v > 1 and 1 or v end
 local function lerp(a, b, t) return a + (b - a) * t end
 
--- ------------------------------------------------------------------------------------------------- escala
-local REF_W, REF_H = 375, 281 -- tamaño de la captura de referencia
-local S, OXc, DX, UP = 1, 0, 0, 11 -- px de la captura -> unidades del HUD; margen del área 4:3; empuje hacia el borde; subida
+local CW, CH = 2172, 724
+bt3.log("Infinite World HUD 4.2.2 cargado (explosion de marco nueva)")
+local S, TOP, K, MARGIN = 1, 8, 0.12, 3 -- S: escala del emblema; K: unidades del HUD por píxel del lienzo
 local alphaAll = 1
 
 local function rgba(r, g, b, a)
@@ -31,658 +26,363 @@ local function rgba(r, g, b, a)
     b = b < 0 and 0 or b > 255 and 255 or b
     return (floor(r + 0.5) << 24) | (floor(g + 0.5) << 16) | (floor(b + 0.5) << 8) | A
 end
-
--- Vistas de un lado: X / Y pasan de px de la captura a coordenadas del HUD, con espejo en el lado derecho.
---   out: las piezas del extremo (cabeza, ki) se empujan DX hacia el borde de la pantalla;
---   str: las piezas largas (placa y barra de vida) se estiran, ancladas al borde por fuera y al centro por dentro;
---   inn: las piezas del centro (celdas pequeñas, emblema) no se mueven.
-local function zone(right, kind)
-    local function shift(x)
-        if kind == "out" then return DX * S end
-        if kind == "str" then return DX * S * clamp01(1 - (x - 53.5) / 108) end
-        return 0
-    end
-    return {
-        right = right,
-        X = right and function(x) return OXc + (REF_W - x) * S + shift(x) end
-                   or function(x) return OXc + x * S - shift(x) end,
-        Y = function(y) return (y - UP) * S end,
-    }
-end
-local VL = { out = zone(false, "out"), str = zone(false, "str"), inn = zone(false, "inn") }
-local VR = { out = zone(true, "out"), str = zone(true, "str"), inn = zone(true, "inn") }
-
--- ------------------------------------------------------------------------------------------------- primitivas
-local function P(v, x, y) return { v.X(x), v.Y(y) } end
-
--- cuadrilátero (sentido horario desde arriba a la izquierda) con un color por esquina
-local function quad(hud, v, x1, y1, x2, y2, x3, y3, x4, y4, c1, c2, c3, c4)
-    c2 = c2 or c1
-    c3 = c3 or c1
-    c4 = c4 or c1
-    hud.band({ P(v, x1, y1), P(v, x2, y2) }, { P(v, x4, y4), P(v, x3, y3) }, { c1, c2 }, { c4, c3 })
-end
-
--- polígono convexo relleno; pts = { x1, y1, x2, y2, ... }
-local function poly(hud, v, pts, colour)
-    local p = {}
-    for i = 1, #pts, 2 do p[#p + 1] = { v.X(pts[i]), v.Y(pts[i + 1]) } end
-    hud.poly(p, colour)
-end
-
-local function path(hud, v, pts, colour, th, closed)
-    local p = {}
-    for i = 1, #pts, 2 do p[#p + 1] = { v.X(pts[i]), v.Y(pts[i + 1]) } end
-    hud.path(p, colour, th * S, closed or false)
-end
-
--- banda entre dos líneas de puntos (planas), un color arriba y otro abajo
-local function ribbon(hud, v, top, bot, ctop, cbot)
-    local t, b = {}, {}
-    for i = 1, #top, 2 do t[#t + 1] = { v.X(top[i]), v.Y(top[i + 1]) } end
-    for i = 1, #bot, 2 do b[#b + 1] = { v.X(bot[i]), v.Y(bot[i + 1]) } end
-    hud.band(t, b, ctop, cbot)
-end
-
-local function rect(hud, v, x, y, w, h, colour, rounding)
-    local a, b = v.X(x), v.X(x + w)
-    hud.fill(min(a, b), v.Y(y), abs(b - a), h * S, colour, rounding and rounding * S or nil)
-end
-
--- ------------------------------------------------------------------------------------------------- geometría
--- (px de la captura, lado izquierdo)
-local HEAD = { 27, 22, 55, 22, 70, 50, 63, 53.5, 54, 57.8, 44, 60.2, 36, 60.8, 28, 60.6, 20, 59.5, 13, 57.2, 9, 54,
-               7, 50.5, 8.5, 46.5, 13, 38, 19, 30, 24, 25.3 } -- cuerpo de la cabeza (convexo)
-local WIN = { 29, 25.5, 54, 25.5, 50, 46, 40, 50, 22, 50.5, 13, 45.5 }                       -- ventana del retrato (convexa)
-local BAR = { x0 = 53.5, x1 = 161.5, y0 = 27.3, ym = 30.2, y1 = 33.2 }                       -- barra de vida
--- Diez celdas de ki en una sola fila: cinco amarillas normales y cinco azules más pequeñas.
--- Las azules continúan a la derecha de las amarillas, sin superponerse.
-local KI = { x0 = 62, pitch = 8.9, w = 7.0, lean = 2.4, y0 = 34.3, y1 = 46.8, n = 10,
-             yellow = 5, small_h = 0.57, small_w = 5.8, small_pitch = 6.7, small_gap = 1.8 }
-local KI_CELL = {}
-for i = 0, KI.n - 1 do
-    local yellow = i < KI.yellow
-    local j = yellow and i or (i - KI.yellow)
-    local h = (KI.y1 - KI.y0) * (yellow and 1 or KI.small_h)
-    local x = yellow and (KI.x0 + j * KI.pitch)
-        or (KI.x0 + KI.yellow * KI.pitch + KI.small_gap + j * KI.small_pitch)
-    KI_CELL[i] = { x = x, y0 = KI.y0, y1 = KI.y0 + h, w = yellow and KI.w or KI.small_w,
-                   lean = KI.lean * h / (KI.y1 - KI.y0) }
-end
-local CELL = { x0 = 132.6, pitch = 4.55, w = 3.0, y0 = 23.1, h = 2.5, n = 7 }                -- celdas pequeñas
-local EMB = { x = 187.5, y = 30 }                                                            -- emblema central
--- el recuadro de la imagen del personaje (px de la captura): la imagen mide esto y el marco metálico la tapa por encima
--- el retrato se recorta por la ventana del marco (WIN) en tiras de STRIP_H px de la captura, con STRIP_M de margen
-local WIN_Y0, WIN_Y1, STRIP_H, STRIP_M = 25.5, 50.5, 1.6, 0.4
-
-local BODY = { 86, 118, 132 } -- acero de las placas
-
--- colores de las barras de vida: verde, amarilla (la penúltima) y roja (la última). { arriba claro, arriba oscuro, abajo claro, abajo oscuro }
-local HPCOL = {
-    green  = { { 60, 225, 70 },  { 20, 180, 35 },  { 10, 150, 20 }, { 0, 105, 10 } },
-    yellow = { { 255, 244, 90 }, { 245, 210, 25 }, { 215, 172, 0 }, { 150, 112, 0 } },
-    red    = { { 255, 96, 74 },  { 232, 44, 32 },  { 192, 26, 20 }, { 126, 10, 10 } },
-}
-local HPSLOT = { green = { 10, 45, 30 }, yellow = { 52, 44, 8 }, red = { 52, 12, 12 } }
--- la barra que toca según las que quedan: la última roja, la penúltima amarilla, el resto verdes
-local function hp_kind(left) return left == 1 and "red" or left == 2 and "yellow" or "green" end
--- la curva vacía bajo el retrato: es la barra de blast (puntos de habilidad)
-local GR_TOP = { 13, 52.2, 24, 54.6, 38, 55.2, 50, 53.2 }
-local GR_BOT = { 13.5, 55.2, 24.5, 57.6, 38, 58.2, 50.5, 56.2 }
-
--- el tramo de la banda hasta la fracción t de su longitud (listas planas)
-local function cut_ribbon(top, bot, t)
-    local n = #top // 2
-    local len, tot = {}, 0
-    for i = 1, n - 1 do
-        local dx, dy = top[2 * i + 1] - top[2 * i - 1], top[2 * i + 2] - top[2 * i]
-        len[i] = math.sqrt(dx * dx + dy * dy)
-        tot = tot + len[i]
-    end
-    local want, acc = clamp01(t) * tot, 0
-    local T, B = { top[1], top[2] }, { bot[1], bot[2] }
-    for i = 1, n - 1 do
-        if want >= acc + len[i] - 1e-9 then
-            T[#T + 1], T[#T + 2] = top[2 * i + 1], top[2 * i + 2]
-            B[#B + 1], B[#B + 2] = bot[2 * i + 1], bot[2 * i + 2]
-            acc = acc + len[i]
-        else
-            local k = (want - acc) / len[i]
-            T[#T + 1], T[#T + 2] = lerp(top[2 * i - 1], top[2 * i + 1], k), lerp(top[2 * i], top[2 * i + 2], k)
-            B[#B + 1], B[#B + 2] = lerp(bot[2 * i - 1], bot[2 * i + 1], k), lerp(bot[2 * i], bot[2 * i + 2], k)
-            break
-        end
-    end
-    return T, B
-end
-
-
--- ------------------------------------------------------------------------------------------------- acero del marco
--- Todo el marco metálico (cabeza, placa superior, placa del ki) se pinta con la MISMA función de color por altura, así que
--- donde dos piezas se tocan el color es idéntico y no hay saltos: el degradado es continuo de arriba abajo.
--- { y, r, g, b } (px de la captura)
-local STEEL = { { 22, 206, 214, 222 }, { 23.8, 184, 196, 208 }, { 25.5, 128, 154, 172 }, { 37.5, 92, 124, 143 },
-                { 50, 82, 114, 132 }, { 61, 68, 98, 114 } }
-local function steel_rgb(y)
-    local a = STEEL[1]
-    if y <= a[1] then return a[2], a[3], a[4] end
-    for i = 2, #STEEL do
-        local b = STEEL[i]
-        if y <= b[1] then
-            local t = (y - a[1]) / (b[1] - a[1])
-            return lerp(a[2], b[2], t), lerp(a[3], b[3], t), lerp(a[4], b[4], t)
-        end
-        a = b
-    end
-    return a[2], a[3], a[4]
-end
-local function steel(y, k, al)
-    local r, g, b = steel_rgb(y)
-    k = k or 1
-    return rgba(r * k, g * k, b * k, al or 1)
-end
-
--- Polígono convexo relleno con el degradado del acero: una sola banda entre su borde izquierdo y el derecho, con un color
--- por altura (sin costuras entre franjas).
-local function steel_poly(hud, v, pts, k)
-    local n = #pts // 2
-    local ys, seen, y0, y1 = {}, {}, 1e9, -1e9
-    for i = 1, n do
-        local y = pts[2 * i]
-        y0, y1 = min(y0, y), max(y1, y)
-        if not seen[y] then seen[y] = true; ys[#ys + 1] = y end
-    end
-    local yy = y0 + 2.5
-    while yy < y1 - 0.01 do
-        if not seen[yy] then ys[#ys + 1] = yy end
-        yy = yy + 2.5
-    end
-    table.sort(ys)
-    local L, R, C = {}, {}, {}
-    for _, y in ipairs(ys) do
-        local lo, hi = 1e9, -1e9
-        for i = 1, n do
-            local j = i % n + 1
-            local xa, ya, xb, yb = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
-            if ya == yb then
-                if ya == y then lo, hi = min(lo, xa, xb), max(hi, xa, xb) end
-            elseif (ya <= y and yb >= y) or (yb <= y and ya >= y) then
-                local x = xa + (xb - xa) * (y - ya) / (yb - ya)
-                lo, hi = min(lo, x), max(hi, x)
-            end
-        end
-        if lo <= hi then
-            L[#L + 1], R[#R + 1], C[#C + 1] = { v.X(lo), v.Y(y) }, { v.X(hi), v.Y(y) }, steel(y, k)
-        end
-    end
-    if #L >= 2 then hud.band(L, R, C, C) end
-end
-
--- Polígono convexo de acero con un agujero convexo (el marco con su ventana): el mismo degradado por altura, en tres
--- tramos (por encima del agujero, a cada lado y por debajo), así el retrato se ve por la ventana y todo el resto es marco.
-local function scan_x(pts, y)
-    local n, lo, hi = #pts // 2, 1e9, -1e9
-    for i = 1, n do
-        local j = i % n + 1
-        local xa, ya, xb, yb = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
-        if ya == yb then
-            if ya == y then lo, hi = min(lo, xa, xb), max(hi, xa, xb) end
-        elseif (ya <= y and yb >= y) or (yb <= y and ya >= y) then
-            local x = xa + (xb - xa) * (y - ya) / (yb - ya)
-            lo, hi = min(lo, x), max(hi, x)
-        end
-    end
-    return lo, hi
-end
-local function steel_hole(hud, v, outer, hole, k)
-    local ys, seen, y0, y1, h0, h1 = {}, {}, 1e9, -1e9, 1e9, -1e9
-    local function add(y) if not seen[y] then seen[y] = true; ys[#ys + 1] = y end end
-    for i = 2, #outer, 2 do y0, y1 = min(y0, outer[i]), max(y1, outer[i]); add(outer[i]) end
-    for i = 2, #hole, 2 do h0, h1 = min(h0, hole[i]), max(h1, hole[i]); add(hole[i]) end
-    local yy = y0 + 2.5
-    while yy < y1 - 0.01 do add(yy); yy = yy + 2.5 end
-    table.sort(ys)
-    local TL, TR, TC = {}, {}, {}     -- por encima del agujero (ancho completo)
-    local LL, LR, LC = {}, {}, {}     -- a la izquierda del agujero
-    local RL, RR, RC = {}, {}, {}     -- a la derecha
-    local BL, BR, BC = {}, {}, {}     -- por debajo (ancho completo)
-    for _, y in ipairs(ys) do
-        local lo, hi = scan_x(outer, y)
-        if lo <= hi then
-            local c = steel(y, k)
-            if y <= h0 then TL[#TL + 1], TR[#TR + 1], TC[#TC + 1] = { v.X(lo), v.Y(y) }, { v.X(hi), v.Y(y) }, c end
-            if y >= h0 and y <= h1 then
-                local a, b = scan_x(hole, y)
-                LL[#LL + 1], LR[#LR + 1], LC[#LC + 1] = { v.X(lo), v.Y(y) }, { v.X(a), v.Y(y) }, c
-                RL[#RL + 1], RR[#RR + 1], RC[#RC + 1] = { v.X(b), v.Y(y) }, { v.X(hi), v.Y(y) }, c
-            end
-            if y >= h1 then BL[#BL + 1], BR[#BR + 1], BC[#BC + 1] = { v.X(lo), v.Y(y) }, { v.X(hi), v.Y(y) }, c end
-        end
-    end
-    if #TL >= 2 then hud.band(TL, TR, TC, TC) end
-    if #LL >= 2 then hud.band(LL, LR, LC, LC) end
-    if #RL >= 2 then hud.band(RL, RR, RC, RC) end
-    if #BL >= 2 then hud.band(BL, BR, BC, BC) end
-end
-
--- Cinta de luz a lo largo de una línea (el borde iluminado del marco): de un lado la luz, del otro el color del acero a esa
--- altura, así que se funde con el cuerpo sin raya. pts = { x1, y1, ... } recorrida con el interior a su derecha;
--- ds = grosor en cada vértice. Las esquinas son de inglete (sin muescas).
-local function rim(hud, v, pts, ds, light)
-    local n = #pts // 2
-    local nx, ny = {}, {}
-    for i = 1, n - 1 do
-        local dx, dy = pts[2 * i + 1] - pts[2 * i - 1], pts[2 * i + 2] - pts[2 * i]
-        local l = math.sqrt(dx * dx + dy * dy)
-        nx[i], ny[i] = -dy / l, dx / l
-    end
-    local T, B, CT, CB = {}, {}, {}, {}
-    for i = 1, n do
-        local ax, ay = nx[i - 1] or nx[i], ny[i - 1] or ny[i]
-        local bx, by = nx[i] or ax, ny[i] or ay
-        local mx, my = ax + bx, ay + by
-        local ml = math.sqrt(mx * mx + my * my)
-        mx, my = mx / ml, my / ml
-        local cosh = max(0.5, mx * bx + my * by)
-        local x, y = pts[2 * i - 1], pts[2 * i]
-        local d = ds[i] / cosh
-        T[i], B[i] = { v.X(x), v.Y(y) }, { v.X(x + mx * d), v.Y(y + my * d) }
-        CT[i], CB[i] = light, steel(y + my * d)
-    end
-    hud.band(T, B, CT, CB)
-end
-local RIM_LIGHT = rgba(214, 221, 229, 1)
-local OUTLINE = rgba(24, 40, 50, 0.9)
-
--- ------------------------------------------------------------------------------------------------- piezas
--- Capas del lado, de atrás hacia delante:  fondo del personaje > imagen del personaje > marco metálico.
--- Cada pieza es una función aparte para poder lanzarlas por los aires una a una cuando el marco explota.
-
--- la cabeza de acero (cuerpo con el degradado del marco, contorno y borde iluminado que se ensancha hacia la placa)
-local function draw_head(hud, V)
-    local v = V.out
-    steel_hole(hud, v, HEAD, WIN) -- (con la ventana abierta: el retrato se ve por debajo del marco)
-    path(hud, v, HEAD, OUTLINE, 0.8, true)
-    rim(hud, v, { 7, 50.5, 8.5, 46.5, 13, 38, 19, 30, 24, 25.3, 27, 22, 49.7, 22 },
-        { 1.2, 1.2, 1.2, 1.2, 1.2, 1.4, 3.0 }, RIM_LIGHT)
-end
-
--- la curva bajo el retrato: la barra de blast, vacía (teal oscuro) y llena (cian) hasta la fracción de blast
-local function draw_blast(hud, V, blast, blastMax, now)
-    local v = V.out
-    ribbon(hud, v, GR_TOP, GR_BOT, rgba(10, 52, 30, 1), rgba(10, 52, 30, 1))
-    local frac = blastMax > 0 and clamp01(blast / blastMax) or 0
-    if frac > 0.005 then
-        local T, B = cut_ribbon(GR_TOP, GR_BOT, frac)
-        local glow = (frac >= 0.999) and (0.9 + 0.1 * sin(now * 9)) or 1
-        ribbon(hud, v, T, B, rgba(130 * glow, 255 * glow, 150 * glow, 1), rgba(10 * glow, 175 * glow, 60 * glow, 1))
-    end
-    local most = min(7, max(0, floor(blastMax / 100000 + 0.001)))
-    for k = 1, most - 1 do -- una marca por reserva
-        local T, B = cut_ribbon(GR_TOP, GR_BOT, k / most)
-        local n = #T
-        path(hud, v, { T[n - 1], T[n], B[n - 1], B[n] }, rgba(4, 34, 14, 0.9), 0.6, false)
-    end
-end
-
--- placa superior (la de la barra de vida): se estira del borde al centro. Su borde izquierdo sigue el de la ventana
--- para que el marco quede por encima de la imagen sin tapar la ventana. El borde iluminado de arriba continúa el de la
--- cabeza (mismo y = 22, mismo grosor donde se encuentran) y el cuerpo usa el mismo degradado que la cabeza.
-local function draw_plate_top(hud, V)
-    local st = V.str
-    steel_poly(hud, st, { 54.3, 24, 168.4, 24, 165, 37.5, 51.7, 37.5 })
-    -- el riel superior sobresale y termina en un corte oblicuo; el canto inferior se pierde bajo la placa del ki
-    hud.path({ { st.X(49.7), st.Y(22) }, { st.X(169), st.Y(22) }, { st.X(165), st.Y(37.5) }, { V.out.X(109.8), st.Y(37.5) } },
-             OUTLINE, 0.85 * S, false)
-    rim(hud, st, { 49.7, 22, 169, 22, 165, 37.5 }, { 3.2, 3.2, 1.0 }, RIM_LIGHT)
-    path(hud, st, { 55, 24.8, 166.8, 24.8 }, rgba(238, 244, 250, 0.42), 0.55, false)
-end
-
--- placa inferior (la del ki): mismo acero que lo que tiene alrededor; solo se marca su canto (derecha y abajo)
-local function draw_plate_ki(hud, V)
-    local v = V.out
-    steel_poly(hud, v, { 52.5, 33, 146, 33, 143.5, 42.5, 141.5, 48.2, 137, 50, 72, 50, 49, 50 })
-    -- canto exterior biselado: caída oblicua y remate inferior, como la placa de Infinite World
-    path(hud, v, { 146, 33, 143.5, 42.5, 141.5, 48.2, 137, 50, 72, 50 }, OUTLINE, 0.85, false)
-    path(hud, v, { 144.8, 35.5, 141.1, 47.8, 137, 49.1, 76, 49.1 }, rgba(206, 214, 222, 0.38), 0.55, false)
-    -- el tramo de abajo se funde con la cabeza (aparece del todo al salir de ella)
-    local a1, a2 = rgba(24, 40, 50, 0), rgba(24, 40, 50, 0.9)
-    ribbon(hud, v, { 64, 49.65, 72, 49.65 }, { 64, 50.35, 72, 50.35 }, { a1, a2 }, { a1, a2 })
-end
-
--- fondo del personaje + imagen del personaje (recortada por la ventana del marco; el marco metálico va encima) -- antes: el acero tapaba lo que sobra de la
--- imagen fuera de la ventana oblicua
--- Estado del retrato según la vida: con la última barra (roja, al 100 % o menos) se tiñe de rojo con un latido (un solo golpe
--- por segundo); al llegar a 0 da un pequeño sacudido y pasa a blanco y negro.
-local function portrait_fx(f, an, now)
-    local hp = f.hp or 0
-    if hp <= 0 then
-        local t = an.expAt and (now - an.expAt) or 99
-        local a = t < 0.6 and (1 - t / 0.6) or 0
-        return { dead = true, dx = sin(t * 75) * a * 1.7, dy = sin(t * 57 + 1) * a * 1.0 }
-    end
-    if hp <= 10000 then
-        local ph = now % 1                               -- un latido cada segundo (60 por minuto)
-        local rise, fall = 0.09, 0.22                    -- sube rápido (0,09 s) y baja más despacio: un solo golpe
-        local beat = ph < rise and sin(ph / rise * pi / 2) or math.exp(-(ph - rise) / fall)
-        return { low = 0.22 + 0.78 * clamp01(beat) }
-    end
-    return {}
-end
-
--- el borde claro de la ventana
-local function draw_border(hud, V)
-    path(hud, V.out, WIN, rgba(200, 208, 218, 0.95), 1.0, true)
-end
-
-local function draw_window(hud, V, right, side, f, an, now)
-    local v = V.out
-    local fx = (f and an) and portrait_fx(f, an, now) or {}
-    poly(hud, v, WIN, right and rgba(70, 22, 60, 1) or rgba(14, 16, 68, 1))
-    if bt3.setting("portraits") then
-        local zoom = bt3.setting("portrait_zoom") / 100
-        local fx0, fy0, fw = v.X(33) + (fx.dx or 0) * S, v.Y(36) + (fx.dy or 0) * S, 40 * S * zoom
-        local tint = rgba(255, 255, 255, 1)
-        if fx.low then tint = rgba(255, 255 - 175 * fx.low, 255 - 175 * fx.low, 1) end
-        -- La imagen se dibuja entera (misma escala) pero solo donde hay marco que la rodee: en tiras horizontales que
-        -- siguen el contorno oblicuo de la ventana, con un margen mínimo que queda por debajo del acero. Así no
-        -- puede asomar nada por fuera del marco (un solo rectángulo sacaba la esquina de arriba a la izquierda).
-        local y = WIN_Y0
-        while y < WIN_Y1 - 1e-6 do
-            local yb = min(y + STRIP_H, WIN_Y1)
-            local la, ha = scan_x(WIN, y)
-            local lb, hb = scan_x(WIN, yb)
-            local xa, xb = v.X(min(la, lb) - STRIP_M), v.X(max(ha, hb) + STRIP_M)
-            hud.portrait(side, fx0, fy0, fw, 0, {
-                face = true, flip = right, tint = tint, band = fx.dead and "grey" or nil,
-                window = { x0 = min(xa, xb), y0 = v.Y(y), x1 = max(xa, xb), y1 = v.Y(yb) },
-            })
-            y = yb
-        end
-    end
-    if fx.low then poly(hud, v, WIN, rgba(255, 20, 10, 0.26 * fx.low)) end
-end
-
--- La ranura es un trapecio (x 53.8..163 arriba, 52.4..161.8 abajo; y 26.6..33.8). La vida la rellena entera, con los
--- extremos inclinados como la ranura, así que con la barra llena no queda ningún hueco.
-local SLOT = { y0 = 26.6, y1 = 33.8, l0 = 53.8, l1 = 52.4, r0 = 163, r1 = 161.8 }
-local function slot_x(u, y)
-    local t = clamp01((y - SLOT.y0) / (SLOT.y1 - SLOT.y0))
-    local l, r = lerp(SLOT.l0, SLOT.l1, t), lerp(SLOT.r0, SLOT.r1, t)
-    return lerp(l, r, u)
-end
-local function seg(hud, v, xa, xb, t0, t1, b0, b1)
-    if xb - xa < 0.05 then return end
-    local len = BAR.x1 - BAR.x0
-    local ua, ub = (xa - BAR.x0) / len, (xb - BAR.x0) / len
-    ua = ua <= 0.001 and 0 or ua -- (los extremos llegan hasta el borde de la ranura)
-    ub = ub >= 0.999 and 1 or ub
-    local y0, ym, y1 = SLOT.y0, (SLOT.y0 + SLOT.y1) / 2, SLOT.y1
-    quad(hud, v, slot_x(ua, y0), y0, slot_x(ub, y0), y0, slot_x(ub, ym), ym, slot_x(ua, ym), ym, t0, t0, t1, t1)
-    quad(hud, v, slot_x(ua, ym), ym, slot_x(ub, ym), ym, slot_x(ub, y1), y1, slot_x(ua, y1), y1, b0, b0, b1, b1)
-end
-
--- números pseudoaleatorios deterministas (la explosión se calcula entera a partir del tiempo, sin guardar partículas)
 local function rnd(seed)
     local x = sin(seed * 12.9898 + 78.233) * 43758.5453
     return x - floor(x)
 end
 
--- La barra de vida explota al quedar vacía: la ranura se rompe en teselas que saltan en cadena desde donde se vació
--- la barra, con destello, onda expansiva, chispas y fragmentos que giran y caen.
-local EXP = { cols = 18, rows = 2, chain = 0.30, life = 0.95 }
+-- vista de un lado: del lienzo a unidades del HUD
+local function view(hud, right)
+    local function X(x)
+        local u = MARGIN + (x - 12) * K
+        return right and hud.w - u or u
+    end
+    return { right = right, X = X, Y = function(y) return TOP + (y - 88) * K end }
+end
 
+local function points(v, pts)
+    local p = {}
+    for i = 1, #pts, 2 do p[#p + 1] = { v.X(pts[i]), v.Y(pts[i + 1]) } end
+    return p
+end
+local function poly(hud, v, pts, col) hud.poly(points(v, pts), col) end
+local function path(hud, v, pts, col, th, closed) hud.path(points(v, pts), col, th * K, closed or false) end
+
+-- paralelogramo inclinado: xa..xb medidos en la BASE (y = base), con degradado vertical
+local function slant(hud, v, xa, xb, y0, y1, base, lean, ctop, cbot)
+    local d0, d1 = (base - y0) * lean, (base - y1) * lean
+    hud.band({ { v.X(xa + d0), v.Y(y0) }, { v.X(xb + d0), v.Y(y0) } },
+             { { v.X(xa + d1), v.Y(y1) }, { v.X(xb + d1), v.Y(y1) } }, { ctop, ctop }, { cbot or ctop, cbot or ctop })
+end
+local function slant_pts(xa, xb, y0, y1, base, lean)
+    local d0, d1 = (base - y0) * lean, (base - y1) * lean
+    return { xa + d0, y0, xb + d0, y0, xb + d1, y1, xa + d1, y1 }
+end
+
+-- ------------------------------------------------------------------------------------------------- imágenes
+local IMG, IMG_ERR = {}, nil
+local function load_images()
+    for key, file in pairs({ fondo = "iw_fondo.png", ventana = "iw_ventana.png", marco = "iw_marco.png", tag = "iw_tag.png" }) do
+        if not IMG[key] then
+            local id, why = bt3.image(file)
+            if id then IMG[key] = id else IMG_ERR = file .. ": " .. tostring(why) end
+        end
+    end
+end
+
+local function layer(hud, v, key, tint)
+    if not IMG[key] then return end
+    local a, b = v.X(0), v.X(CW)
+    hud.image(IMG[key], min(a, b), v.Y(0), CW * K, CH * K, { flip = v.right, tint = tint or rgba(255, 255, 255, 1) })
+end
+
+-- ------------------------------------------------------------------------------------------------- retrato
+-- Límites del retrato: la ventana, en franjas de 8 px de alto { y, x_izquierda, x_derecha }. Llevan 6 px de
+-- margen que queda escondido bajo el contorno del marco. Nada del personaje se dibuja fuera de estas franjas.
+local WIN_H = 8
+local WIN = {
+    {138,628,640}, {146,298,641}, {154,273,638}, {162,258,635}, {170,245,633}, {178,233,630},
+    {186,218,626}, {194,204,623}, {202,189,619}, {210,180,616}, {218,173,612}, {226,168,609},
+    {234,164,605}, {242,161,602}, {250,157,599}, {258,152,596}, {266,148,592}, {274,144,589},
+    {282,140,586}, {290,137,583}, {298,133,580}, {306,129,577}, {314,124,575}, {322,120,572},
+    {330,115,569}, {338,111,566}, {346,106,564}, {354,102,561}, {362,98,559}, {370,95,557},
+    {378,92,554}, {386,89,552}, {394,84,550}, {402,80,548}, {410,75,546}, {418,70,543},
+    {426,40,539}, {434,47,531}, {442,58,521}, {450,73,511}, {458,80,500}, {466,89,489},
+    {474,97,478}, {482,106,465}, {490,117,452}, {498,130,438}, {506,150,423}, {514,289,406},
+    {522,358,386},
+}
+
+local function portrait_fx(f, an, now)
+    local hp = f.hp or 0
+    if hp <= 0 then
+        local t = an.expAt and (now - an.expAt) or 99
+        local a = t < 0.6 and (1 - t / 0.6) or 0
+        return { dead = true, dx = sin(t * 75) * a * 14, dy = sin(t * 57 + 1) * a * 8 }
+    end
+    if hp <= 10000 then
+        local ph = now % 1
+        local beat = ph < 0.09 and sin(ph / 0.09 * pi / 2) or math.exp(-(ph - 0.09) / 0.22)
+        return { low = 0.22 + 0.78 * clamp01(beat) }
+    end
+    return {}
+end
+
+local function draw_portrait(hud, v, side, f, an, now)
+    local fx = portrait_fx(f, an, now)
+    local r = fx.low and 1 - 0.7 * fx.low or 1
+    layer(hud, v, "fondo", fx.low and rgba(255, 255 * r, 255 * r, 1) or nil)
+    if not bt3.setting("portraits") then return end
+    -- Posición de la CARA y ancho del retrato, copiados del ejemplo (Goku): cara en (365, 312), ancho 500 px.
+    local zoom = bt3.setting("portrait_zoom") / 100
+    local fx0 = v.X(365 + bt3.setting("portrait_x") + (fx.dx or 0))
+    local fy0 = v.Y(312 + bt3.setting("portrait_y") + (fx.dy or 0))
+    local tint = fx.low and rgba(255, 255 - 175 * fx.low, 255 - 175 * fx.low, 1) or rgba(255, 255, 255, 1)
+    for i = 1, #WIN do
+        local w = WIN[i]
+        local a, b = v.X(w[2]), v.X(w[3])
+        hud.portrait(side, fx0, fy0, 500 * K * zoom, 0, {
+            face = true, flip = v.right, tint = tint, band = fx.dead and "grey" or nil,
+            window = { x0 = min(a, b), y0 = v.Y(w[1]), x1 = max(a, b), y1 = v.Y(w[1] + WIN_H) },
+        })
+    end
+end
+
+-- ------------------------------------------------------------------------------------------------- vida (marco rojo)
+local HP = { x0 = 609, x1 = 2028, y0 = 193, y1 = 254, lean = 25 / 71 }
+local HPCOL = {
+    green  = { { 110, 245, 90 },  { 30, 190, 40 },  { 18, 160, 25 }, { 0, 108, 14 } },
+    yellow = { { 255, 244, 90 },  { 245, 205, 22 }, { 220, 170, 0 }, { 156, 112, 0 } },
+    red    = { { 255, 104, 80 },  { 232, 44, 32 },  { 196, 26, 20 }, { 128, 10, 10 } },
+}
+local function hp_kind(left) return left == 1 and "red" or left == 2 and "yellow" or "green" end
+
+-- Explosión de la barra al quedar sin vida: destello blanco en la ranura, una onda de detonación que recorre la barra
+-- desde el lado por el que se vació, y cada tesela sale despedida girando (de blanco incandescente a rojo oscuro) con
+-- bola de fuego, humo, chispas con estela y una onda expansiva en el punto de origen.
+local EXPL = { cols = 28, rows = 3, chain = 0.30, life = 0.95, g = 1900 }
 local function draw_explosion(hud, v, an, now, fromPortrait)
     local t = now - an.expAt
-    if t > EXP.chain + EXP.life + 0.2 then return end
-    local u0 = fromPortrait and 0 or 1                -- de ese extremo arranca la cadena
-    local len = BAR.x1 - BAR.x0
-    local remnant = an.expTrail or 0                  -- lo que quedaba del rastro rojo al vaciarse
-    local gx = 520 * S                                -- gravedad (unidades del HUD / s²)
-    local ox = v.X(fromPortrait and BAR.x0 or BAR.x1)
-    local oy = v.Y((BAR.y0 + BAR.y1) / 2)
+    if t > EXPL.chain + EXPL.life + 0.25 then return end
+    local len = HP.x1 - HP.x0
+    local midY = (HP.y0 + HP.y1) / 2
+    local ox = fromPortrait and HP.x0 or HP.x1
+    local dir = fromPortrait and 1 or -1
+    local remnant = an.expTrail or 0
+    local cw, rh = len / EXPL.cols, (HP.y1 - HP.y0) / EXPL.rows
+    local function sx(x, y) return x + (HP.y1 - y) * HP.lean end
 
-    -- destello del primer instante y onda expansiva desde el punto de partida
-    if t < 0.22 then
-        local k = 1 - t / 0.22
-        hud.glow(ox, oy, 46 * S * (0.6 + 0.8 * (1 - k)), rgba(255, 250, 220, 0.95 * k), rgba(255, 150, 50, 0.55 * k))
+    -- destello blanco sobre toda la ranura
+    if t < 0.14 then
+        local k = 1 - t / 0.14
+        slant(hud, v, HP.x0, HP.x1, HP.y0, HP.y1, HP.y1, HP.lean, rgba(255, 255, 235, 0.9 * k), rgba(255, 190, 90, 0.9 * k))
     end
+    -- onda expansiva y bola de fuego en el punto de origen
     if t < 0.55 then
         local k = t / 0.55
-        hud.circle(ox, oy, (6 + 60 * k) * S, rgba(255, 210, 120, 1 - k), (3.2 - 2.2 * k) * S)
+        hud.circle(v.X(ox), v.Y(midY), (30 + 360 * k) * K, rgba(255, 215, 130, 1 - k), (16 - 12 * k) * K)
+        hud.glow(v.X(ox), v.Y(midY), (90 + 220 * k) * K, rgba(255, 245, 210, 0.9 * (1 - k)), rgba(255, 130, 40, 0.5 * (1 - k)))
+    end
+    -- frente de la detonación
+    if t < EXPL.chain + 0.12 then
+        local fr = clamp01(t / EXPL.chain)
+        local fx = ox + dir * len * fr
+        hud.glow(v.X(fx), v.Y(midY), 170 * K, rgba(255, 252, 230, 0.9), rgba(255, 150, 50, 0.45))
+        path(hud, v, { sx(fx, HP.y0 - 6), HP.y0 - 6, sx(fx, HP.y1 + 6), HP.y1 + 6 }, rgba(255, 255, 255, 0.95), 8)
     end
 
-    for c = 0, EXP.cols - 1 do
-        local ua, ub = c / EXP.cols, (c + 1) / EXP.cols
-        local uc = (ua + ub) / 2
-        local delay = abs(uc - u0) * EXP.chain
+    for c = 0, EXPL.cols - 1 do
+        local u = (c + 0.5) / EXPL.cols
+        local delay = (fromPortrait and u or 1 - u) * EXPL.chain
         local s = t - delay
-        local xa, xb = BAR.x0 + len * ua, BAR.x0 + len * ub
-        -- la ranura es un trapecio: los bordes de cada columna a la altura de arriba, del medio y de abajo
-        local function ex(y) return lerp(52.6, 51.6, clamp01((y - 26.6) / 7.2)) - 52.6 end
-        local inRemnant = (fromPortrait and uc <= remnant) or ((not fromPortrait) and uc >= 1 - remnant)
+        local x0 = HP.x0 + c * cw
+        local inRem = (fromPortrait and u <= remnant) or ((not fromPortrait) and u >= 1 - remnant)
+        local cxm = sx(x0 + cw / 2, midY)
 
-        for r = 0, EXP.rows - 1 do
-            local ya = lerp(26.6, 33.8, r / EXP.rows)
-            local yb = lerp(26.6, 33.8, (r + 1) / EXP.rows)
-            local pa = { v.X(xa + ex(ya)), v.Y(ya) }
-            local pb = { v.X(xb + ex(ya)), v.Y(ya) }
-            local pc = { v.X(xb + ex(yb)), v.Y(yb) }
-            local pd = { v.X(xa + ex(yb)), v.Y(yb) }
-            local cx, cy = (pa[1] + pb[1] + pc[1] + pd[1]) / 4, (pa[2] + pb[2] + pc[2] + pd[2]) / 4
-            local seed = c * 7 + r * 31 + 1
-            local col
-            if inRemnant then
-                col = r == 0 and rgba(255, 120, 60, 1) or rgba(205, 40, 25, 1)
-            else
-                col = r == 0 and rgba(70, 26, 26, 1) or rgba(46, 14, 14, 1)
-            end
+        for r = 0, EXPL.rows - 1 do
+            local y0, y1 = HP.y0 + r * rh, HP.y0 + (r + 1) * rh
+            local pts = { { sx(x0, y0), y0 }, { sx(x0 + cw - 1, y0), y0 }, { sx(x0 + cw - 1, y1), y1 }, { sx(x0, y1), y1 } }
             if s <= 0 then
-                -- aún entera: tesela en su sitio
-                hud.poly({ pa, pb, pc, pd }, col)
-            elseif s < EXP.life then
-                local k = s / EXP.life
-                local vx = (rnd(seed) - 0.5) * 170 * S + (uc - u0) * 90 * S
-                local vy = -(40 + rnd(seed + 1) * 150) * S * (r == 0 and 1.15 or 0.8)
-                local w = (rnd(seed + 2) - 0.5) * 22
-                local ang = w * s
-                local dx, dy = vx * s, vy * s + 0.5 * gx * s * s
+                local col = inRem and (r == 0 and rgba(255, 120, 60, 1) or rgba(205, 40, 25, 1)) or rgba(34, 52, 64, 1)
+                hud.poly({ { v.X(pts[1][1]), v.Y(pts[1][2]) }, { v.X(pts[2][1]), v.Y(pts[2][2]) },
+                           { v.X(pts[3][1]), v.Y(pts[3][2]) }, { v.X(pts[4][1]), v.Y(pts[4][2]) } }, col)
+            elseif s < EXPL.life then
+                local k = s / EXPL.life
+                local seed = c * 7 + r * 31 + 1
+                local away = (fromPortrait and u or 1 - u)
+                local vx = dir * (60 + rnd(seed) * 380) * (0.35 + away) + (rnd(seed + 3) - 0.5) * 220
+                local vy = -(260 + rnd(seed + 1) * 900) * (r == 0 and 1.15 or 0.85)
+                local ang = (rnd(seed + 2) - 0.5) * 18 * s
+                local dx, dy = vx * s, vy * s + 0.5 * EXPL.g * s * s
+                local cx, cy = sx(x0 + cw / 2, (y0 + y1) / 2), (y0 + y1) / 2
                 local ca, sa = cos(ang), sin(ang)
                 local q = {}
-                for _, p in ipairs({ pa, pb, pc, pd }) do
+                for _, p in ipairs(pts) do
                     local rx, ry = p[1] - cx, p[2] - cy
-                    q[#q + 1] = { cx + dx + rx * ca - ry * sa, cy + dy + rx * sa + ry * ca }
+                    q[#q + 1] = { v.X(cx + dx + rx * ca - ry * sa), v.Y(cy + dy + rx * sa + ry * ca) }
                 end
-                local fade = k > 0.6 and (1 - (k - 0.6) / 0.4) or 1
-                hud.poly(q, rgba(255 * lerp(1, 0.35, k), 120 * lerp(1, 0.25, k), 40 * lerp(1, 0.2, k), fade))
+                local heat = 1 - k
+                local fade = k > 0.55 and 1 - (k - 0.55) / 0.45 or 1
+                hud.poly(q, rgba(255 * lerp(0.4, 1, heat), lerp(40, 240, heat * heat), lerp(15, 170, heat ^ 3), fade))
+                if r == 1 and k < 0.6 then -- estela de brasa
+                    hud.glow(v.X(cx + dx), v.Y(cy + dy), 60 * K, rgba(255, 150, 40, 0.38 * (1 - k / 0.6)), rgba(255, 90, 10, 0.12 * (1 - k / 0.6)))
+                end
             end
         end
 
         if s > 0 then
-            -- fogonazo de la columna
-            if s < 0.20 then
-                local k = 1 - s / 0.20
-                hud.glow(v.X((xa + xb) / 2), oy, 20 * S * (1.2 - 0.4 * k), rgba(255, 245, 200, 0.9 * k), rgba(255, 140, 40, 0.45 * k))
+            if s < 0.45 then -- bola de fuego de la columna
+                local k = s / 0.45
+                hud.glow(v.X(cxm), v.Y(midY), (70 + 190 * k) * K, rgba(255, 238, 170, 0.85 * (1 - k)), rgba(255, 110, 20, 0.45 * (1 - k)))
             end
-            -- chispas
-            for i = 0, 2 do
-                local sd = c * 13 + i * 5 + 100
-                local life = 0.45 + rnd(sd) * 0.4
-                if s < life then
-                    local a = -pi * (0.1 + 0.8 * rnd(sd + 1))
-                    local sp = (70 + rnd(sd + 2) * 130) * S
-                    local vx, vy = cos(a) * sp, sin(a) * sp
-                    local px = v.X((xa + xb) / 2) + vx * s
-                    local py = oy + vy * s + 0.5 * gx * 0.6 * s * s
-                    local qx = px - (vx) * 0.05
-                    local qy = py - (vy + gx * 0.6 * s) * 0.05
-                    local k = s / life
-                    local cr, cg, cb = 255, lerp(250, 70, k), lerp(200, 20, k)
-                    hud.line(qx, qy, px, py, rgba(cr, cg, cb, 1 - k * k), (2.2 - 1.2 * k) * S)
+            if s > 0.12 and s < 0.95 then -- humo que sube
+                local k = (s - 0.12) / 0.83
+                hud.glow(v.X(cxm + dir * 60 * k), v.Y(midY - 260 * k), (80 + 150 * k) * K, rgba(38, 30, 30, 0.34 * (1 - k)), rgba(20, 16, 16, 0.12 * (1 - k)))
+            end
+            if c % 2 == 0 then -- chispas con estela
+                for i = 0, 3 do
+                    local sd = c * 13 + i * 5 + 100
+                    local life = 0.4 + rnd(sd) * 0.5
+                    if s < life then
+                        local a = -pi * (0.05 + 0.9 * rnd(sd + 1))
+                        local sp = 300 + rnd(sd + 2) * 750
+                        local vx, vy = cos(a) * sp, sin(a) * sp
+                        local px, py = cxm + vx * s, midY + vy * s + 0.5 * EXPL.g * 0.6 * s * s
+                        local qx, qy = px - vx * 0.045, py - (vy + EXPL.g * 0.6 * s) * 0.045
+                        local k = s / life
+                        hud.line(v.X(qx), v.Y(qy), v.X(px), v.Y(py), rgba(255, lerp(250, 70, k), lerp(200, 20, k), 1 - k * k), (14 - 8 * k) * K)
+                    end
                 end
             end
         end
     end
 end
 
-local function draw_health(hud, v, an, hp, hpMax, now)
+local function draw_health(hud, v, an, hp, now)
     local left = hp > 0 and min((hp + 9999) // 10000, 7) or 0
-    local fromPortrait = bt3.setting("drain") == 1 -- 1: se vacía desde el centro (la barra se encoge hacia el retrato)
-
-    -- sin vida: la barra explota (y desaparece)
+    local fromPortrait = bt3.setting("drain") == 1
+    if hp > 0 then an.logged = nil end
     if hp <= 0 and an.expAt then
+        if not an.logged then an.logged = true; bt3.log("barra vacia: explosion de la barra iniciada") end
         draw_explosion(hud, v, an, now, fromPortrait)
         return 0
     end
-
     local frac = left > 0 and clamp01((hp - (left - 1) * 10000) / 10000) or 0
-    local trailFrac = left > 0 and clamp01((an.trail - (left - 1) * 10000) / 10000) or 0
+    local trail = left > 0 and clamp01((an.trail - (left - 1) * 10000) / 10000) or 0
     local kind = hp_kind(left)
     local pal = HPCOL[kind]
-    local len = BAR.x1 - BAR.x0
+    local len, mid = HP.x1 - HP.x0, (HP.y0 + HP.y1) / 2
     local function span(f)
-        if fromPortrait then return BAR.x0, BAR.x0 + len * f end
-        return BAR.x1 - len * f, BAR.x1
+        if fromPortrait then return HP.x0, HP.x0 + len * f end
+        return HP.x1 - len * f, HP.x1
     end
-
-    -- ranura (teñida del color de la barra que toca)
-    local sl = HPSLOT[kind]
-    quad(hud, v, 53.8, 26.6, 163, 26.6, 161.8, 33.8, 52.4, 33.8, rgba(sl[1], sl[2], sl[3], 1))
-
-    -- daño recién recibido (en la barra roja, pálido para que se distinga del rojo)
-    if bt3.setting("trail") and trailFrac > frac + 0.002 then
-        local xa, xb = span(trailFrac)
-        if kind == "red" then
-            seg(hud, v, xa, xb, rgba(255, 235, 220, 1), rgba(255, 190, 160, 1), rgba(240, 150, 120, 1), rgba(200, 100, 80, 1))
-        else
-            seg(hud, v, xa, xb, rgba(255, 150, 60, 1), rgba(230, 60, 30, 1), rgba(200, 40, 20, 1), rgba(150, 20, 10, 1))
-        end
+    local function fill(f, c1, c2, c3, c4)
+        local xa, xb = span(f)
+        slant(hud, v, xa, xb, HP.y0, mid, HP.y1, HP.lean, c1, c2)
+        slant(hud, v, xa, xb, mid, HP.y1, HP.y1, HP.lean, c3, c4)
     end
-
-    -- vida: verde; la penúltima barra amarilla; la última roja (y en ella, con el 100 % o menos, es decir, siempre, late)
+    -- ranura hundida
+    slant(hud, v, HP.x0, HP.x1, HP.y0, HP.y1, HP.y1, HP.lean, rgba(12, 22, 30, 1), rgba(34, 52, 64, 1))
+    if bt3.setting("trail") and trail > frac + 0.002 then
+        local top = kind == "red" and rgba(255, 230, 215, 1) or rgba(255, 150, 60, 1)
+        local bot = kind == "red" and rgba(215, 120, 100, 1) or rgba(160, 22, 10, 1)
+        fill(trail, top, top, bot, bot)
+    end
     if frac > 0.002 then
-        local k = 1
-        if kind == "red" then
-            k = 0.82 + 0.18 * sin(now * 10)
-        end
+        local k = kind == "red" and 0.82 + 0.18 * sin(now * 10) or 1
         local function c(i) return rgba(pal[i][1] * k, pal[i][2] * k, pal[i][3] * k, 1) end
-        local xa, xb = span(frac)
-        seg(hud, v, xa, xb, c(1), c(2), c(3), c(4))
+        fill(frac, c(1), c(2), c(3), c(4))
     end
+    path(hud, v, slant_pts(HP.x0, HP.x1, HP.y0, HP.y1, HP.y1, HP.lean), rgba(10, 20, 28, 1), 7, true)
     return left
 end
 
+-- ------------------------------------------------------------------------------------------------- reservas (verdes)
+local CELL = { x0 = 1675, pitch = 57, w = 42, y0 = 123, y1 = 168, n = 7 }
 local function draw_cells(hud, v, left)
-    -- placa clara de las celdas pequeñas: una celda por barra de vida que queda (verdes las que quedan)
-    quad(hud, v, 130, 22.3, 162.5, 22.3, 162, 27, 128, 27, rgba(176, 222, 182, 1), rgba(176, 222, 182, 1), rgba(150, 200, 160, 1), rgba(150, 200, 160, 1))
-    path(hud, v, { 130, 22.3, 162.5, 22.3, 162, 27, 128, 27 }, rgba(30, 60, 50, 0.7), 0.5, true)
     for i = 0, CELL.n - 1 do
-        local x = CELL.x0 - CELL.w / 2 + i * CELL.pitch
+        -- la celda 0 (junto al centro de la placa) es la última barra: roja; la 1 amarilla; el resto verdes
+        local x = CELL.x0 + i * CELL.pitch
+        local c = i >= left and { 40, 58, 70 } or i == 0 and { 235, 60, 45 } or i == 1 and { 245, 205, 30 } or { 65, 205, 75 }
+        local box = { x, CELL.y0, x + CELL.w, CELL.y0, x + CELL.w, CELL.y1, x, CELL.y1 }
+        poly(hud, v, box, rgba(c[1], c[2], c[3], 1))
         if i < left then
-            -- la celda 0 es la última barra (roja), la 1 la penúltima (amarilla), el resto verdes
-            local c = i == 0 and { 235, 60, 45 } or i == 1 and { 245, 215, 40 } or { 80, 205, 100 }
-            rect(hud, v, x, CELL.y0, CELL.w, CELL.h, rgba(30, 40, 30, 0.9), 0.6)
-            rect(hud, v, x + 0.4, CELL.y0 + 0.4, CELL.w - 0.8, CELL.h - 0.8, rgba(c[1], c[2], c[3], 1), 0.5)
-        else
-            rect(hud, v, x, CELL.y0, CELL.w, CELL.h, rgba(8, 12, 12, 1), 0.6)
+            poly(hud, v, { x + 7, CELL.y0 + 7, x + CELL.w - 7, CELL.y0 + 7, x + CELL.w - 7, CELL.y0 + 18, x + 7, CELL.y0 + 18 },
+                 rgba(255, 255, 255, 0.45))
         end
+        path(hud, v, box, rgba(12, 24, 34, 1), 7, true)
     end
 end
 
--- Ki: cinco celdas amarillas normales y cinco azules pequeñas independientes.
--- Las amarillas representan el ki normal; las azules, el poder máximo. Ambas conservan su animación.
-local function draw_ki(hud, v, an, f, now, pick)
-    local kiMax = (f.ki_max or 0) > 0 and f.ki_max or 100000
-    local powered = f.powered_up and true or false
-    local yellowAll = (powered and KI.yellow or clamp01((f.ki or 0) / kiMax) * KI.yellow)
-    local blueAll = clamp01((f.max_power or 0) / 30000) * KI.yellow
-    local trailAll = powered and 0 or clamp01((an.kiTrail or 0) / kiMax) * KI.yellow
-    local full = (f.ki or 0) >= kiMax - 1
-    local pulse = full and (0.9 + 0.1 * sin(now * 9)) or 1
-    local charging = f.charging and true or false
-
-    local function level(h, c, fr, c0, c1)
-        local ty = c.y1 - (c.y1 - c.y0) * fr
-        local lx = c.x + c.lean * fr
-        quad(h, v, lx, ty, lx + c.w, ty, c.x + c.w, c.y1, c.x, c.y1, c0, c0, c1, c1)
-        return lx, ty
-    end
-    local function band(h, c, fa, fb, colour)
-        local H = c.y1 - c.y0
-        local ya, yb = c.y1 - H * fa, c.y1 - H * fb
-        local la, lb = c.x + c.lean * fa, c.x + c.lean * fb
-        quad(h, v, lb, yb, lb + c.w, yb, la + c.w, ya, la, ya, colour)
-    end
-
-    for i = 0, KI.n - 1 do
-        local h = hud
-        if pick then h = pick(i) end
-        if h then
-            local blue = i >= KI.yellow
-            local j = blue and (i - KI.yellow) or i
-            local c = KI_CELL[i]
-            quad(h, v, c.x + c.lean, c.y0, c.x + c.lean + c.w, c.y0, c.x + c.w, c.y1, c.x, c.y1, rgba(6, 8, 16, 1))
-            local fillAll = blue and blueAll or yellowAll
-            local lost = (not blue) and clamp01(trailAll - j) or 0
-            if lost > 0.001 and lost > clamp01(fillAll - j) + 0.001 then
-                level(h, c, lost, rgba(230, 40, 30, 1), rgba(230, 40, 30, 1))
-            end
-            local fill = clamp01(fillAll - j)
-            if fill > 0.001 then
-                local k = pulse
-                if charging and not full and not powered and not blue and fill < 0.999 then
-                    k = 0.75 + 0.25 * sin(now * 16)
-                end
-                local t0, t1
-                if blue or powered then
-                    t0, t1 = rgba(120 * k, 215 * k, 255 * k, 1), rgba(40 * k, 125 * k, 255 * k, 1)
-                else
-                    t0, t1 = rgba(255 * k, 252 * k, 40 * k, 1), rgba(240 * k, 232 * k, 10 * k, 1)
-                end
-                local lx, ty = level(h, c, fill, t0, t1)
-                if fill < 0.999 then
-                    h.line(v.X(lx), v.Y(ty), v.X(lx + c.w), v.Y(ty),
-                           (blue or powered) and rgba(220, 245, 255, 0.9) or rgba(255, 255, 210, 0.9), 0.7 * S)
-                end
-            end
-            if charging and fill > 0.05 then
-                local ph = (now * 1.7 - j * 0.13 - (blue and 0.65 or 0)) % 1
-                local fa = ph * fill
-                local fb = min(fill, fa + 0.22)
-                if fb > fa then
-                    band(h, c, fa, fb, rgba(255, 255, 255, 0.55 * sin(ph * pi)))
-                end
-            end
-            path(h, v, { c.x + c.lean, c.y0, c.x + c.lean + c.w, c.y0, c.x + c.w, c.y1, c.x, c.y1 }, rgba(4, 6, 10, 1), 0.9, true)
-        end
-    end
-end
-
--- ------------------------------------------------------------------------------------------------- rayos del marco
--- Con el ki al máximo (o el modo potenciado) el marco metálico echa rayos: arcos irregulares que recorren el marco ENTERO de
--- punta a punta (la placa superior hasta su extremo, el contorno completo de la cabeza y la placa del ki), con un
--- resplandor. Más fuertes mientras se carga (dos capas de arcos). Se recalculan unas 20 veces por segundo a partir del tiempo
--- (sin guardar nada).
-
--- Los recorridos del marco, ya en coordenadas de pantalla (cada punto con la vista que le toca, como las placas: la placa
--- superior se estira, la cabeza y la placa del ki van con el borde).
-local function bolt_paths(V)
-    local o, st = V.out, V.str
-    local function O(x, y) return { o.X(x), o.Y(y) } end
-    local function T(x, y) return { st.X(x), st.Y(y) } end
-    return {
-        -- placa superior: borde de arriba, extremo derecho y borde de abajo hasta donde la tapa la placa del ki
-        { T(49.7, 22), T(169, 22), T(165, 37.5), { o.X(109.8), st.Y(37.5) } },
-        -- cabeza: del encuentro con la placa, por arriba a la izquierda y todo el contorno de abajo, hasta la placa del ki
-        { O(49.7, 22), O(27, 22), O(24, 25.3), O(19, 30), O(13, 38), O(8.5, 46.5), O(7, 50.5), O(9, 54), O(13, 57.2),
-          O(20, 59.5), O(28, 60.6), O(36, 60.8), O(44, 60.2), O(54, 57.8), O(63, 53.5), O(70, 50) },
-        -- placa del ki: los cuatro cantos
-        { O(52.5, 33), O(146, 33), O(137, 50), O(49, 50), O(52.5, 33) },
+-- ------------------------------------------------------------------------------------------------- ki (marco morado)
+-- 5 barras amarillas (ki) y 5 azules más bajas (poder máximo), inclinadas como el marco.
+local KI = { y0 = 288, y1 = 434, lean = 0.25 }
+local KI_CELL = {}
+for i = 0, 9 do
+    local blue = i >= 5
+    KI_CELL[i] = {
+        x = blue and (964 + (i - 5) * 57) or (582 + i * 75), w = blue and 49 or 66,
+        y1 = blue and KI.y0 + (KI.y1 - KI.y0) * 0.57 or KI.y1,
     }
 end
 
--- Un arco irregular a lo largo de un recorrido entero: puntos cada ~4,5 px de la captura, cada uno desviado de la línea
--- (los dos extremos no, para que los recorridos queden unidos).
+local function draw_ki(hud, v, an, f, now)
+    local kiMax = (f.ki_max or 0) > 0 and f.ki_max or 100000
+    local powered = f.powered_up and true or false
+    local yellowAll = powered and 5 or clamp01((f.ki or 0) / kiMax) * 5
+    local blueAll = clamp01((f.max_power or 0) / 30000) * 5
+    local trailAll = powered and 0 or clamp01((an.kiTrail or 0) / kiMax) * 5
+    local full = (f.ki or 0) >= kiMax - 1
+    local pulse = full and (0.9 + 0.1 * sin(now * 9)) or 1
+    for i = 0, 9 do
+        local blue = i >= 5
+        local j = blue and i - 5 or i
+        local c = KI_CELL[i]
+        local H = c.y1 - KI.y0
+        local function part(fa, fb, c0, c1) -- tramo de la barra entre las fracciones fa (abajo) y fb (arriba)
+            slant(hud, v, c.x, c.x + c.w, c.y1 - H * fb, c.y1 - H * fa, KI.y1, KI.lean, c0, c1)
+        end
+        part(0, 1, rgba(10, 16, 30, 1), rgba(30, 44, 62, 1))
+        local fill = clamp01((blue and blueAll or yellowAll) - j)
+        local lost = blue and 0 or clamp01(trailAll - j)
+        if lost > fill + 0.001 then part(0, lost, rgba(230, 40, 30, 1)) end
+        if fill > 0.001 then
+            local k = pulse
+            if f.charging and not full and not powered and not blue and fill < 0.999 then k = 0.75 + 0.25 * sin(now * 16) end
+            if blue or powered then
+                part(0, fill, rgba(130 * k, 225 * k, 255 * k, 1), rgba(30 * k, 110 * k, 250 * k, 1))
+            else
+                part(0, fill, rgba(255 * k, 250 * k, 80 * k, 1), rgba(245 * k, 185 * k, 0, 1))
+            end
+            if f.charging and fill > 0.05 then
+                local ph = (now * 1.7 - j * 0.13 - (blue and 0.65 or 0)) % 1
+                local fa = ph * fill
+                local fb = min(fill, fa + 0.22)
+                if fb > fa then part(fa, fb, rgba(255, 255, 255, 0.55 * sin(ph * pi))) end
+            end
+        end
+        path(hud, v, slant_pts(c.x, c.x + c.w, KI.y0, c.y1, KI.y1, KI.lean), rgba(6, 12, 22, 1), 7, true)
+    end
+end
+
+-- ------------------------------------------------------------------------------------------------- blast
+-- Línea fina en la curva de abajo (no está en el concepto; se puede apagar en los ajustes).
+local BLAST = { 82,482, 150,518, 245,545, 340,551, 430,540, 510,514, 585,482 }
+local function draw_blast(hud, v, blast, blastMax, now)
+    local n = #BLAST // 2
+    local frac = blastMax > 0 and clamp01(blast / blastMax) or 0
+    local function seg(upto, colour, th)
+        local p = { BLAST[1], BLAST[2] }
+        local want = upto * (n - 1)
+        for i = 1, n - 1 do
+            local t = clamp01(want - (i - 1))
+            if t <= 0 then break end
+            p[#p + 1] = lerp(BLAST[2 * i - 1], BLAST[2 * i + 1], t)
+            p[#p + 1] = lerp(BLAST[2 * i], BLAST[2 * i + 2], t)
+        end
+        if #p >= 4 then path(hud, v, p, colour, th) end
+    end
+    seg(1, rgba(10, 30, 44, 0.9), 24)
+    local glow = frac >= 0.999 and 0.85 + 0.15 * sin(now * 9) or 1
+    seg(frac, rgba(70 * glow, 235 * glow, 190 * glow, 1), 14)
+    local stocks = min(7, floor(blastMax / 100000 + 0.001))
+    for k = 1, stocks - 1 do
+        local q = k / stocks * (n - 1)
+        local i = floor(q) + 1
+        local t = q - floor(q)
+        local x = lerp(BLAST[2 * i - 1], BLAST[2 * i + 1], t)
+        local y = lerp(BLAST[2 * i], BLAST[2 * i + 2], t)
+        path(hud, v, { x, y - 12, x, y + 12 }, rgba(4, 16, 24, 1), 7)
+    end
+end
+
+-- ------------------------------------------------------------------------------------------------- rayos
+local function bolt_paths(V)
+    local function P(t) return points(V, t) end
+    return {
+        P({ 630,118, 1620,118, 1650,95, 2155,95, 2070,310, 1390,310 }),
+        P({ 630,118, 605,135, 295,135, 180,200, 65,420, 15,495, 60,540, 200,592, 360,610, 500,595, 650,535, 850,497, 1305,497, 1425,195 }),
+    }
+end
 local function bolt_points(path, sd)
     local n = #path
     local cum, total = { 0 }, 0
@@ -714,11 +414,10 @@ local function draw_lightning(hud, V, now, blue, strong)
     local layers = strong and 2 or 1
     local cg = blue and { 120, 200, 255 } or { 255, 230, 80 }
     -- resplandor suave sobre la placa del ki y, más tenue, sobre la placa superior
-    local gv = V.out
-    local pulse = 0.9 + 0.1 * sin(now * 13)
-    hud.glow(gv.X(80), gv.Y(41), (strong and 44 or 34) * S * pulse,
+        local pulse = 0.9 + 0.1 * sin(now * 13)
+    hud.glow(V.X(940), V.Y(360), (strong and 44 or 34) * S * pulse,
              rgba(cg[1], cg[2], cg[3], 0.28), rgba(cg[1], cg[2], cg[3], 0.10))
-    hud.glow(V.str.X(110), V.str.Y(30), (strong and 40 or 30) * S * pulse,
+    hud.glow(V.X(1500), V.Y(220), (strong and 40 or 30) * S * pulse,
              rgba(cg[1], cg[2], cg[3], 0.14), rgba(cg[1], cg[2], cg[3], 0.05))
     local paths = bolt_paths(V)
     for layer = 1, layers do
@@ -741,372 +440,118 @@ local function draw_lightning(hud, V, now, blue, strong)
     end
 end
 
+
 -- ------------------------------------------------------------------------------------------------- estados y equipo
--- Los dos huecos bajo la placa superior, entre la placa del ki y el emblema:
---   cuadro VERDE (junto al emblema): los modificadores de estado (ataque, velocidad, defensa, ki);
---   cuadro MORADO (entre la placa del ki y el verde): el equipo, en los modos por equipos (Tag, 5VS5).
-local kStatName = { "attack", "speed", "defence", "ki" }
-local kStatLetter = { "A", "S", "D", "K" }
-local kStatColour = { { 232, 70, 52 }, { 70, 200, 255 }, { 120, 150, 255 }, { 255, 210, 60 } }
-local ZONE_Y0, ZONE_Y1 = 38.8, 49.8 -- alto de los dos cuadros (px de la captura)
-
--- Modificadores de estado: 4 casillas siempre visibles; apagadas sin efecto, con flecha verde si suben y roja si bajan.
+-- En el hueco libre bajo la placa derecha.
+local STAT = { { "attack", "A", 232, 70, 52 }, { "speed", "S", 70, 200, 255 }, { "defence", "D", 120, 150, 255 }, { "ki", "K", 255, 210, 60 } }
 local function draw_status(hud, v, f)
-    local x0, pitch, w = 122.5, 10.9, 9.4
-    for k = 1, 4 do
-        local st = f.status and f.status[kStatName[k]] or 0
-        local c = kStatColour[k]
-        local x = x0 + (k - 1) * pitch
-        local y0, y1 = ZONE_Y0, ZONE_Y1 - 0.8
-        local on = st ~= 0
-        quad(hud, v, x + 1.2, y0, x + w + 1.2, y0, x + w, y1, x, y1, rgba(8, 16, 36, on and 0.88 or 0.55))
-        path(hud, v, { x + 1.2, y0, x + w + 1.2, y0, x + w, y1, x, y1 },
-             rgba(c[1], c[2], c[3], st > 0 and 0.95 or st < 0 and 0.6 or 0.25), 0.8, true)
-        hud.text(v.X(x + w / 2 + 0.5), v.Y(y1 - 2.2), kStatLetter[k],
-                 on and rgba(255, 255, 255, 1) or rgba(150, 160, 175, 0.55), 6.6 * S, "center", { baseline = true, font = "ui" })
-        if on then -- flecha: arriba verde, abajo roja
-            local up = st > 0
-            local ax, ay = x + w - 1.2, up and y0 + 2.2 or y1 - 2.2
-            local d = up and -1 or 1
-            poly(hud, v, { ax, ay + d * 1.7, ax + 1.7, ay - d * 1.3, ax - 1.7, ay - d * 1.3 },
-                 up and rgba(92, 255, 122, 1) or rgba(255, 75, 58, 1))
+    for k, d in ipairs(STAT) do
+        local st = f.status and f.status[d[1]] or 0
+        local x, on = 1420 + (k - 1) * 95, st ~= 0
+        poly(hud, v, slant_pts(x, x + 76, 520, 590, 590, 0.3), rgba(8, 16, 36, on and 0.9 or 0.5))
+        path(hud, v, slant_pts(x, x + 76, 520, 590, 590, 0.3), rgba(d[3], d[4], d[5], on and 1 or 0.3), 7, true)
+        hud.text(v.X(x + 48), v.Y(577), d[2], rgba(255, 255, 255, on and 1 or 0.45), 58 * K, "center", { baseline = true, font = "ui" })
+        if on then
+            local y, dir = st > 0 and 535 or 575, st > 0 and -1 or 1
+            poly(hud, v, { x + 80, y + 15 * dir, x + 98, y - 12 * dir, x + 62, y - 12 * dir },
+                 st > 0 and rgba(92, 255, 122, 1) or rgba(255, 75, 58, 1))
         end
     end
 end
 
--- Equipo, sobre el panel original del juego. Solo con Lua no se puede ocultar ese panel (icono con su vida, barra del Tag), así
--- que se TAPA: mis piezas se dibujan encima, en el mismo sitio, bajo la placa del ki. Medidas sobre la captura del juego
--- (unidades del HUD, contadas desde el borde de la pantalla; el lado derecho está unos 10 más hacia dentro):
---   - tres bloques de acero tapan lo que el original dibuja: la vida y la sombra (arriba a la derecha de la cabeza), la flecha
---     de cambio y la segunda barra (bajo la cabeza);
---   - entre ellos queda una VENTANA con marco que deja ver la barra del Tag original (el Lua no puede leer ese valor, así que
---     no se puede redibujar; se puede tapar también con el ajuste);
---   - bajo la bandeja, una fila con todos los miembros: cara y barra de vida verde de hp / hp_max (el original: 30 * hp / max
---     píxeles). Borde cian el que pelea, amarillo con punta el que entraría con el cambio, gris los caídos.
--- Ajustes "Equipo: ajuste X / Y" para clavarlo si en tu pantalla el original queda un poco distinto.
-local TRAY = { l = 6, r = 146, a0 = 66, a1 = 77, b1 = 85, win0 = 76, win1 = 120, rshift = 10, cy = 86.5, cs = 9.5 }
-local TEAM_HEAD = 1.0 -- zoom del recorte de la cabeza en hud.portrait (1: el tamaño propio de la cabeza)
+-- Acople de equipo (iw_tag.png). Ventana roja del concepto: el medidor de Tag y, debajo, la palabra TAG.
+-- Marco morado: las 5 tarjetas de los miembros (paralelogramos inclinados como el marco).
+local function has_team(f) return bt3.setting("team") and min(f.count or 1, 5) >= 2 end
 
-local function tray_map(hud, right)
-    local sh = bt3.setting("team_data_x") + (right and TRAY.rshift or 0)
-    local oy = bt3.setting("team_data_y")
-    return function(x)
-        x = x + sh
-        return right and (hud.w - x) or x
-    end, oy
-end
-
-local function tray_rect(hud, X, oy, x0, y0, x1, y1, ctop, cbot)
-    local a, b = X(x0), X(x1)
-    hud.gradient(min(a, b), y0 + oy, abs(b - a), y1 - y0, ctop, ctop, cbot, cbot)
-end
-
-local function tray_frame(hud, X, oy, x0, y0, x1, y1, colour, th)
-    local a, b = X(x0), X(x1)
-    hud.rect(min(a, b), y0 + oy, abs(b - a), y1 - y0, colour, th)
-end
-
--- los bloques que tapan el panel original (van ANTES de las placas, que quedan por encima)
-local function draw_team_cover(hud, right, f)
-    if min(f.count or 1, 5) < 2 then return end
-    local X, oy = tray_map(hud, right)
-    local ctop, cbot = rgba(118, 146, 164, 1), rgba(78, 116, 136, 1)
-    local edge = rgba(24, 40, 50, 0.9)
-    local th = 0.8 * S
-    local T = TRAY
-    local keep = bt3.setting("team_tag")
-    tray_rect(hud, X, oy, T.win0, T.a0, T.r, T.a1, ctop, cbot)  -- vida y sombra, a la derecha de la cabeza
-    tray_frame(hud, X, oy, T.win0, T.a0, T.r, T.a1, edge, th)
-    if keep then
-        tray_rect(hud, X, oy, T.l, T.a1, T.win0, T.b1, ctop, cbot) -- flecha de cambio y segunda barra, bajo la cabeza
-        tray_rect(hud, X, oy, T.win1, T.a1, T.r, T.b1, ctop, cbot)
-        tray_frame(hud, X, oy, T.l, T.a1, T.win0, T.b1, edge, th)
-        tray_frame(hud, X, oy, T.win1, T.a1, T.r, T.b1, edge, th)
-        tray_frame(hud, X, oy, T.win0, T.a1, T.win1, T.b1, rgba(190, 200, 212, 0.95), 0.9 * S) -- marco de la ventana del Tag
-    else
-        tray_rect(hud, X, oy, T.l, T.a1, T.r, T.b1, ctop, cbot)
-        tray_frame(hud, X, oy, T.l, T.a1, T.r, T.b1, edge, th)
-    end
-end
-
--- la fila de miembros bajo la bandeja (va DESPUÉS de las placas)
-local function draw_team_cards(hud, side, right, f, now)
-    local count = min(f.count or 1, 5)
-    if count < 2 then return end
-    local X, oy = tray_map(hud, right)
-    local s, gap = TRAY.cs, 2.4
-    local y0 = TRAY.cy + oy
-    local barH = 2.2
-    for i = 1, count do
-        local m = f.members and f.members[i]
-        local present = m and m.present
-        local rx = TRAY.l + 4 + (i - 1) * (s + gap)
-        local xa, xb = X(rx), X(rx + s)
-        local x = min(xa, xb)
-        local hp, hpMax = m and m.hp or 0, (m and (m.hp_max or 0) > 0) and m.hp_max or 10000
-        local dead = present and hp <= 0
-        local isActive = i == (f.active or 1)
-        local isNext = (not isActive) and i == f.next and present and not dead
-
-        hud.fill(x, y0, s, s, rgba(8, 14, 30, present and 0.92 or 0.5), 1.0)
-        if present then
-            hud.portrait(side, x, y0, s, s, {
-                member = i, head = TEAM_HEAD, band = dead and "grey" or "colour",
-                tint = rgba(255, 255, 255, dead and 0.55 or 1),
-            })
-            if dead then hud.fill(x, y0, s, s, rgba(0, 0, 0, 0.35), 1.0) end
-        end
-        local bc
-        if isActive then
-            local k = 0.8 + 0.2 * sin(now * 6)
-            bc = rgba(110 * k + 30, 230 * k + 20, 255, 1)
-        elseif isNext then bc = rgba(255, 220, 70, 1)
-        elseif dead then bc = rgba(90, 96, 110, 0.9)
-        else bc = rgba(160, 175, 195, present and 0.85 or 0.35) end
-        hud.path({ { x, y0 }, { x + s, y0 }, { x + s, y0 + s }, { x, y0 + s } }, bc, (isActive or isNext) and 1.3 or 0.8, true)
-        if isNext then -- punta amarilla en la esquina: el siguiente en entrar
-            local cx = right and x or x + s
-            local d = right and 1 or -1
-            hud.poly({ { cx, y0 }, { cx + d * 3.5, y0 }, { cx, y0 + 3.5 } }, rgba(255, 220, 70, 1))
-        end
-        -- barra de vida: hp / hp_max
-        local by = y0 + s + 1
-        hud.fill(x, by, s, barH, rgba(6, 30, 22, present and 1 or 0.4), 0.6)
-        if present and hp > 0 then
-            hud.fill(x, by, s * clamp01(hp / hpMax), barH, rgba(40, 205, 55, 1), 0.6)
-        end
-    end
-end
-
--- ------------------------------------------------------------------------------------------------- bandeja del equipo
--- Con la carga del relevo del juego (f.switch_gauge) el equipo deja de ser un parche sobre el panel original y pasa a ser un
--- ACCESORIO del marco: una cuña de acero más oscura que sale por debajo de la cabeza y de la placa del ki. Se dibuja ANTES
--- que el marco, así que el marco la tapa por arriba (de ahí asoma) y le echa su sombra. Tapa del todo el panel del juego
--- (sin ventana: su barra del Tag ya no se ve) y lleva dentro su propia barra de relevo y la fila de miembros.
--- Medidas en unidades del HUD desde el borde de la pantalla; el lado derecho es el espejo exacto del izquierdo (el panel del
--- juego queda 10 más hacia dentro a la derecha, pero la cuña ya lo cubre de sobra).
-local ACC = {
-    -- Coordenadas en el HUD (960x432): corresponden al marco verde y al rojo de la captura.
-    -- Bandeja de personajes: x=350..580, y=113..156 en la imagen de referencia.
-    x0 = 164, x1 = 272, x1b = 269, top = 53, yl = 73, yr = 71,
-    -- Cinco retratos compactos, distribuidos horizontalmente con su barra de vida debajo.
-    cx = 171, cy = 56, cs = 13, gap = 6.5,
-    -- Barra Tag: x=590..732, y=81..112; conserva su tamaño y proporción.
-    mx0 = 277, mx1 = 343, my0 = 38, my1 = 52, lean = 1.8,
-}
-local RELAY = { -- barra de relevo (cian) y su "listo"
-    top = { 132, 236, 255 }, bot = { 38, 138, 255 }, fullTop = { 255, 250, 205 }, fullBot = { 255, 205, 60 },
-}
-
-local function acc_view(hud, right, x_setting, y_setting)
-    local sh, oy = bt3.setting(x_setting), bt3.setting(y_setting)
-    return {
-        X = function(x) x = x + sh; return right and (hud.w - x) or x end,
-        Y = function(y) return y + oy end,
-    }
-end
-
--- el acero de la bandeja: de la sombra del marco a lo más hondo, siempre más oscuro que el marco
-local function tray_col(y, k)
-    local t = clamp01((y - ACC.top) / (ACC.yl - ACC.top))
-    k = k or 1
-    return rgba(lerp(66, 36, t) * k, lerp(94, 56, t) * k, lerp(110, 70, t) * k, 1)
-end
-
--- polígono convexo con ese degradado (como steel_poly, pero en coordenadas del HUD)
-local function tray_poly(hud, v, pts)
-    local n = #pts // 2
-    local ys, seen, y0, y1 = {}, {}, 1e9, -1e9
-    for i = 1, n do
-        local y = pts[2 * i]
-        y0, y1 = min(y0, y), max(y1, y)
-        if not seen[y] then seen[y] = true; ys[#ys + 1] = y end
-    end
-    local yy = y0 + 4
-    while yy < y1 - 0.01 do
-        if not seen[yy] then ys[#ys + 1] = yy end
-        yy = yy + 4
-    end
-    table.sort(ys)
-    local L, R, C = {}, {}, {}
-    for _, y in ipairs(ys) do
-        local lo, hi = scan_x(pts, y)
-        if lo <= hi then
-            L[#L + 1], R[#R + 1], C[#C + 1] = { v.X(lo), v.Y(y) }, { v.X(hi), v.Y(y) }, tray_col(y)
-        end
-    end
-    if #L >= 2 then hud.band(L, R, C, C) end
-end
-
-local function tray_pts(v, pts)
-    local p = {}
-    for i = 1, #pts, 2 do p[#p + 1] = { v.X(pts[i]), v.Y(pts[i + 1]) } end
-    return p
-end
-local function tray_path(hud, v, pts, col, th, closed) hud.path(tray_pts(v, pts), col, th, closed or false) end
-local function tray_fill(hud, v, pts, col) hud.poly(tray_pts(v, pts), col) end
-
--- relleno de un paralelogramo inclinado (la inclinación de las piezas del marco) con degradado vertical
-local function slant_bar(hud, v, x0, x1, y0, y1, lean, ctop, cbot)
-    hud.band({ { v.X(x0 + lean), v.Y(y0) }, { v.X(x1 + lean), v.Y(y0) } },
-             { { v.X(x0), v.Y(y1) }, { v.X(x1), v.Y(y1) } }, { ctop, ctop }, { cbot, cbot })
-end
-
--- la sombra que el marco echa sobre la bandeja: sigue el borde de abajo de la cabeza y de la placa del ki
-local function tray_shadow(hud, V)
-    local v = V.out
-    local pts = { 106.5, 50, 88, 50, 70, 50, 63, 53.5, 54, 57.8, 44, 60.2, 36, 60.8, 28, 60.6, 20, 59.5, 13, 57.2, 9, 54 }
-    local T, B = {}, {}
-    for i = 1, #pts // 2 do
-        local x, y = pts[2 * i - 1], pts[2 * i]
-        T[i], B[i] = { v.X(x), v.Y(y) }, { v.X(x - 0.8), v.Y(y + 5.5) }
-    end
-    hud.band(T, B, rgba(0, 6, 12, 0.55), rgba(0, 6, 12, 0))
-end
-
-local function tray_rivet(hud, v, x, y)
-    hud.disc(v.X(x), v.Y(y), 1.15, rgba(18, 32, 42, 0.9))
-    hud.disc(v.X(x - 0.15), v.Y(y - 0.2), 0.8, rgba(132, 160, 176, 1))
-    hud.disc(v.X(x - 0.4), v.Y(y - 0.45), 0.3, rgba(226, 236, 244, 0.9))
-end
-
--- las dos flechas del relevo (una va, otra vuelve)
-local function relay_icon(hud, v, cx, cy, col)
-    tray_path(hud, v, { cx - 3.6, cy - 1.8, cx + 2.4, cy - 1.8 }, col, 1.1)
-    tray_fill(hud, v, { cx + 4.6, cy - 1.8, cx + 2.2, cy - 3.6, cx + 2.2, cy }, col)
-    tray_path(hud, v, { cx + 3.6, cy + 1.8, cx - 2.4, cy + 1.8 }, col, 1.1)
-    tray_fill(hud, v, { cx - 4.6, cy + 1.8, cx - 2.2, cy, cx - 2.2, cy + 3.6 }, col)
-end
-
--- el módulo de la barra de relevo: marco hundido, rótulo, barra con 5 marcas y las flechas
-local function draw_relay(hud, v, right, f, now)
-    local A = ACC
+local TAG = { xa = 1372, xb = 1520, y0 = 316, y1 = 333, base = 370, lean = 0.35, cx = 1453, text_y = 368, size = 44 }
+-- se dibuja ANTES del acople: el acople y el marco le dan el contorno de la ventana
+local function draw_tag_bar(hud, v, f, now)
     local g = clamp01((f.switch_gauge or 0) / 100000)
     local full = g >= 0.999
-    local pulse = full and (0.78 + 0.22 * sin(now * 7)) or 1
-    local x0, x1, y0, y1, ln = A.mx0, A.mx1, A.my0, A.my1, A.lean
-
-    -- Placa de acero independiente, con el mismo sombreado y bisel que la cuña principal.
-    local outer = { x0 + ln, y0, x1 + ln, y0, x1, y1, x0, y1 }
-    tray_poly(hud, v, outer)
-    tray_path(hud, v, outer, rgba(18, 31, 42, 0.98), 0.9, true)
-    tray_path(hud, v, { x0 + ln + 1.2, y0 + 1.0, x1 + ln - 1.5, y0 + 1.0 }, rgba(218, 229, 238, 0.62), 0.65)
-    tray_path(hud, v, { x0 + 1.0, y1 - 1.0, x1 - 1.0, y1 - 1.0 }, rgba(12, 24, 34, 0.9), 0.75)
-
-    -- Rebaje mecanizado: el medidor queda hundido en la placa, no flotando sobre ella.
-    local bx0, bx1, by0, by1 = x0 + 4.0, x1 - 14.0, y0 + 10.0, y1 - 3.0
-    local bl = 1.45
-    local slot = { bx0 + bl, by0, bx1 + bl, by0, bx1, by1, bx0, by1 }
-    tray_fill(hud, v, slot, rgba(8, 17, 27, 1))
-    tray_path(hud, v, slot, rgba(5, 12, 20, 1), 0.75, true)
-    tray_path(hud, v, { bx0 + bl, by0 + 0.7, bx1 + bl, by0 + 0.7 }, rgba(94, 122, 142, 0.55), 0.5)
-
-    -- Rótulo grabado en la franja superior de metal.
-    local loc = bt3.locale()
-    local label = (loc == "es") and "RELEVO" or (loc == "pt") and "REVEZAMENTO" or "TAG"
-    local lc = full and rgba(255, 226, 96, 1) or rgba(190, 211, 225, 0.98)
-    hud.text(v.X(x0 + 4.2), v.Y(y0 + 7.2), label, lc, 7.1, right and "right" or "left",
-             { baseline = true, font = "ui", outline = rgba(12, 22, 30, 0.95), outline_size = 0.45 })
-
-    -- Carga auténtica del motor (0..100000), con cinco divisiones grabadas en el canal.
-    slant_bar(hud, v, bx0, bx1, by0, by1, bl, rgba(4, 12, 22, 1), rgba(12, 27, 40, 1))
+    local k = full and 0.8 + 0.2 * sin(now * 7) or 1
+    slant(hud, v, TAG.xa - 10, TAG.xb + 14, 310, 374, TAG.base, TAG.lean, rgba(6, 14, 22, 1)) -- fondo de la ventana
+    slant(hud, v, TAG.xa, TAG.xb, TAG.y0, TAG.y1, TAG.base, TAG.lean, rgba(8, 17, 27, 1), rgba(22, 38, 52, 1))
     if g > 0.004 then
-        local xf = lerp(bx0, bx1, g)
-        local ct = full and RELAY.fullTop or RELAY.top
-        local cb = full and RELAY.fullBot or RELAY.bot
-        slant_bar(hud, v, bx0, xf, by0, by1, bl,
-                  rgba(ct[1] * pulse, ct[2] * pulse, ct[3] * pulse, 1),
-                  rgba(cb[1] * pulse, cb[2] * pulse, cb[3] * pulse, 1))
-        if not full then
-            tray_path(hud, v, { xf + bl, by0, xf, by1 }, rgba(235, 250, 255, 0.95), 0.9)
+        local xf = TAG.xa + (TAG.xb - TAG.xa) * g
+        if full then
+            slant(hud, v, TAG.xa, xf, TAG.y0, TAG.y1, TAG.base, TAG.lean, rgba(255, 245 * k, 160 * k, 1), rgba(255 * k, 190 * k, 50 * k, 1))
+        else
+            slant(hud, v, TAG.xa, xf, TAG.y0, TAG.y1, TAG.base, TAG.lean, rgba(140, 238, 255, 1), rgba(38, 138, 255, 1))
+            path(hud, v, { xf + (TAG.base - TAG.y0) * TAG.lean, TAG.y0, xf + (TAG.base - TAG.y1) * TAG.lean, TAG.y1 },
+                 rgba(235, 250, 255, 0.95), 3)
         end
     end
-    for k = 1, 4 do
-        local xm = lerp(bx0, bx1, k / 5)
-        tray_path(hud, v, { xm + bl, by0 + 0.2, xm, by1 - 0.2 }, rgba(3, 10, 18, 0.78), 0.65)
-    end
-    tray_path(hud, v, { bx0 + bl, by0, bx1 + bl, by0, bx1, by1, bx0, by1 },
-              rgba(2, 8, 16, 0.95), 0.65, true)
-
-    -- Indicador grabado de dirección del relevo; cambia a dorado cuando está disponible.
-    local ic = full and rgba(255, 226, 96, pulse) or rgba(150, 196, 222, 0.95)
-    relay_icon(hud, v, x1 - 6.2, (by0 + by1) / 2, ic)
+    path(hud, v, slant_pts(TAG.xa, TAG.xb, TAG.y0, TAG.y1, TAG.base, TAG.lean), rgba(4, 10, 18, 1), 4, true)
+    -- "TAG": apagada hasta que el Tag está disponible, entonces se ilumina (dorada, con resplandor y latido)
+    local ty = TAG.text_y
     if full then
-        hud.glow((v.X(bx0) + v.X(bx1)) / 2, v.Y((by0 + by1) / 2), 24,
-                 rgba(255, 220, 90, 0.22 * pulse), rgba(255, 200, 60, 0.08 * pulse))
+        hud.glow(v.X(TAG.cx), v.Y(ty - 15), 70 * K, rgba(255, 215, 80, 0.45 * k), rgba(255, 190, 40, 0.15 * k))
+        hud.text(v.X(TAG.cx), v.Y(ty), "TAG", rgba(255, 240 * k, 140 * k, 1), TAG.size * K, "center",
+                 { baseline = true, font = "ui", outline = rgba(120, 60, 0, 1), outline_size = 2.4 * K })
+    else
+        hud.text(v.X(TAG.cx), v.Y(ty), "TAG", rgba(78, 104, 122, 1), TAG.size * K, "center",
+                 { baseline = true, font = "ui", outline = rgba(8, 18, 28, 1), outline_size = 2 * K })
     end
 end
 
--- la fila de miembros: cara, borde según su estado y barra de vida (verde, amarilla la penúltima barra, roja la última)
-local function draw_members(hud, v, side, right, f, now)
-    local A = ACC
+-- tarjetas: columnas inclinadas dentro del marco morado (base y = 452)
+local CARD = { x0 = 1549, pitch = 83, w = 71, lean = 0.35, base = 452, py0 = 332, py1 = 418, hy0 = 427, hy1 = 445, sq = 88, strip = 6 }
+local function draw_team_cards(hud, v, side, f, now)
     local count = min(f.count or 1, 5)
-    local s, gap = A.cs, A.gap
-    local y0 = A.cy
-    local rw = count * s + (count - 1) * gap + 6
-    -- el carril hundido donde van las tarjetas
-    local ra, rb = v.X(A.cx - 3), v.X(A.cx - 3 + rw)
-    hud.fill(min(ra, rb), v.Y(y0 - 2.6), abs(rb - ra), s + 2.6 + 2.4 + 5.2, rgba(12, 22, 30, 0.6), 1.6)
-    for i = 1, count do
+    for i = 1, 5 do
         local m = f.members and f.members[i]
-        local present = m and m.present
-        local rx = A.cx + (i - 1) * (s + gap)
-        local xa, xb = v.X(rx), v.X(rx + s)
-        local x = min(xa, xb)
-        local yy = v.Y(y0)
+        local present = i <= count and m and m.present
+        local xb = CARD.x0 + (i - 1) * CARD.pitch
         local hp, hpMax = m and m.hp or 0, (m and (m.hp_max or 0) > 0) and m.hp_max or 10000
         local dead = present and hp <= 0
-        local isActive = i == (f.active or 1)
-        local isNext = (not isActive) and i == f.next and present and not dead
-
-        hud.fill(x, yy, s, s, rgba(8, 14, 30, present and 0.95 or 0.5), 1.0)
+        local box = slant_pts(xb, xb + CARD.w, CARD.py0, CARD.py1, CARD.base, CARD.lean)
+        poly(hud, v, box, rgba(8, 14, 30, present and 0.95 or 0.45))
         if present then
-            hud.portrait(side, x, yy, s, s, {
-                member = i, head = TEAM_HEAD, band = dead and "grey" or "colour",
-                tint = rgba(255, 255, 255, dead and 0.55 or 1),
-            })
-            if dead then hud.fill(x, yy, s, s, rgba(0, 0, 0, 0.35), 1.0) end
+            -- El retrato va dentro de su tarjeta: se recorta con hud.clip en franjas que siguen la inclinación del marco
+            -- (la opción "window" de hud.portrait solo vale con face = true, por eso antes se salía de la tarjeta).
+            local sq = CARD.sq * bt3.setting("team_portrait") / 100
+            local cym = (CARD.py0 + CARD.py1) / 2
+            local cxm = xb + CARD.w / 2 + CARD.lean * (CARD.base - cym)
+            local pa, pb = v.X(cxm - sq / 2), v.X(cxm + sq / 2)
+            local y = CARD.py0
+            while y < CARD.py1 - 1e-6 do
+                local yb = min(y + CARD.strip, CARD.py1)
+                local sh = CARD.lean * (CARD.base - (y + yb) / 2)
+                local a, b = v.X(xb + sh), v.X(xb + CARD.w + sh)
+                -- las franjas se solapan 4 px hacia abajo: así no queda ninguna línea entre ellas
+                local yo = min(yb + 4, CARD.py1)
+                hud.clip(min(a, b), v.Y(y), abs(b - a), (yo - y) * K)
+                -- mitad superior del render (el retrato mide el doble de alto que de ancho): cabeza y torso
+                hud.portrait(side, min(pa, pb), v.Y(cym - sq / 2), sq * K, sq * K, {
+                    member = i, u0 = 0, v0 = 0, u1 = 1, v1 = 0.5, band = dead and "grey" or "colour",
+                    tint = rgba(255, 255, 255, 1),
+                })
+                hud.unclip()
+                y = yb
+            end
+            if dead then poly(hud, v, box, rgba(0, 0, 0, 0.5)) end
+        end
+        -- barra de vida del miembro
+        slant(hud, v, xb, xb + CARD.w, CARD.hy0, CARD.hy1, CARD.base, CARD.lean, rgba(6, 24, 20, present and 1 or 0.4))
+        if present and hp > 0 then
+            local c = HPCOL[hp_kind(min(7, (hp + 9999) // 10000))]
+            slant(hud, v, xb, xb + CARD.w * clamp01(hp / hpMax), CARD.hy0, CARD.hy1, CARD.base, CARD.lean,
+                  rgba(c[1][1], c[1][2], c[1][3], 1), rgba(c[3][1], c[3][2], c[3][3], 1))
         end
         local bc
-        if isActive then
+        if i == (f.active or 1) then
             local k = 0.8 + 0.2 * sin(now * 6)
             bc = rgba(110 * k + 30, 230 * k + 20, 255, 1)
-        elseif isNext then bc = rgba(255, 220, 70, 1)
+        elseif i == f.next and present and not dead then bc = rgba(255, 220, 70, 1)
         elseif dead then bc = rgba(90, 96, 110, 0.9)
-        else bc = rgba(160, 175, 195, present and 0.85 or 0.35) end
-        hud.path({ { x, yy }, { x + s, yy }, { x + s, yy + s }, { x, yy + s } }, bc, (isActive or isNext) and 1.3 or 0.8, true)
-        if isNext then -- punta amarilla en la esquina: el siguiente en entrar
-            local cx = right and x or x + s
-            local d = right and 1 or -1
-            hud.poly({ { cx, yy }, { cx + d * 3.5, yy }, { cx, yy + 3.5 } }, rgba(255, 220, 70, 1))
-        end
-        -- barra de vida: hp / hp_max, con el color de la barra de vida que le toca
-        local by = yy + s + 1.4
-        hud.fill(x, by, s, 2.4, rgba(6, 24, 20, present and 1 or 0.4), 0.6)
-        if present and hp > 0 then
-            local c = HPCOL[hp_kind(min(7, (hp + 9999) // 10000))][1]
-            hud.fill(x, by, s * clamp01(hp / hpMax), 2.4, rgba(c[1], c[2], c[3], 1), 0.6)
-        end
+        else bc = rgba(150, 168, 190, present and 0.9 or 0.4) end
+        local act = i == (f.active or 1) or i == f.next
+        path(hud, v, box, bc, act and 6 or 4, true)
+        path(hud, v, slant_pts(xb, xb + CARD.w, CARD.hy0, CARD.hy1, CARD.base, CARD.lean), rgba(6, 12, 20, 1), 3, true)
     end
 end
 
--- la bandeja entera (cuña + remaches + sombra del marco + relevo + miembros). exploding: sin la sombra del marco
-local function draw_team_tray(hud, V, side, right, f, now, exploding)
-    if min(f.count or 1, 5) < 2 then return end
-    local v = acc_view(hud, right, "team_data_x", "team_data_y")
-    local vr = acc_view(hud, right, "team_tag_x", "team_tag_y")
-    local A = ACC
-    tray_poly(hud, v, { A.x0, A.top, A.x1, A.top, A.x1b, A.yr, A.x0, A.yl })
-    tray_path(hud, v, { A.x1, A.top, A.x1b, A.yr, A.x0, A.yl, A.x0, A.top }, rgba(24, 40, 50, 0.9), 1.0)
-    tray_path(hud, v, { A.x1 - 1.2, 64, A.x1b - 1.2, A.yr - 1.4 }, rgba(190, 206, 220, 0.28), 0.6) -- canto iluminado
-    if not exploding then tray_shadow(hud, V) end
-    tray_rivet(hud, v, 264, 56)
-    tray_rivet(hud, v, 264, 70)
-    tray_rivet(hud, v, 168, 70)
-    draw_relay(hud, vr, right, f, now)
-    draw_members(hud, v, side, right, f, now)
-end
-
+-- ------------------------------------------------------------------------------------------------- emblema central
 -- distancia de la línea base al centro del círculo, en fracción del tamaño del texto: las cifras miden ~0.6 del tamaño y la
 -- fuente del juego (Barge Black) apoya su línea base algo más abajo de lo que el HUD calcula, así que queda en ~0.26
 local DIGIT_HALF = 0.26
@@ -1126,7 +571,7 @@ local function ring_progress(showTime, clock, val)
 end
 
 local function draw_emblem(hud, game, now)
-    local cx, cy = OXc + EMB.x * S, (EMB.y - UP) * S
+    local cx, cy = hud.w / 2, TOP + 19 * S
     local function R(r) return r * S end
     local t = game.timer
     local showTime = bt3.setting("timer") and t and t.value >= 0
@@ -1221,183 +666,204 @@ local function track(an, f, hp, now)
 end
 
 -- ------------------------------------------------------------------------------------------------- explosión del marco
--- Cuando acaba la explosión de la barra, el marco entero (cabeza, retrato, placas, celdas de vida y de ki, iconos)
--- salta en pedazos: cada pieza se dibuja con un "hud" intermedio que mueve, gira y desvanece todo lo que se le pinta.
-local FRAME_AT, FRAME_LIFE = EXP.chain + EXP.life, 1.15
-
--- centro (px de la captura), vista, velocidad (px/s), giro (rad/s) y retraso (s) de cada pieza
-local FR = {
-    head   = { c = { 38, 42 },  z = "out", vx = -70, vy = -150, w = -5.5, d = 0.00 },
-    blast  = { c = { 32, 55 },  z = "out", vx = -90, vy = 40,   w = 7,    d = 0.05 },
-    window = { c = { 38, 38 },  z = "out", vx = 20,  vy = -190, w = 0,    d = 0.02 }, -- la imagen no gira: no se puede rotar
-    ptop   = { c = { 110, 30 }, z = "str", vx = 110, vy = -170, w = 3.5,  d = 0.08 },
-    pki    = { c = { 80, 42 },  z = "out", vx = 50,  vy = 70,   w = -4.5, d = 0.10 },
-    cells  = { c = { 146, 25 }, z = "inn", vx = 140, vy = -210, w = 9,    d = 0.14 },
-    -- la bandeja del equipo (su centro va en unidades del HUD, no en px de la captura): lleva retratos, que no giran
-    tray   = { c = { 80, 80 }, z = "tray", vx = -30, vy = 130, w = 0, d = 0.06 },
-    -- los 4 iconos de estado: se dibujan con la vista "inn", centrados bajo el emblema (x 122.5..164.6, y 38.8..49.8)
-    extras = { c = { 143.5, 44.3 }, z = "inn", vx = 0, vy = 110, w = 6, d = 0.12 },
+-- Cuando acaba la explosión de la barra:
+--   1) TEMBLOR (0,45 s antes): el marco vibra cada vez más fuerte, echa rayos y se pone al rojo vivo;
+--   2) DETONACIÓN desde el centro del marco: destello cegador, tres ondas expansivas, rayos de luz, bolas de fuego y humo;
+--   3) METRALLA: el marco, el cristal, el fondo, el acople, las barras de ki, las reservas y las tarjetas se rompen en
+--      fragmentos que salen despedidos del centro hacia fuera (los más cercanos, antes y más rápido), girando en el aire,
+--      ennegreciéndose, con estela de brasas; el retrato se corta en tiras que vuelan; chispas, ascuas y humo lo rematan.
+-- Las imágenes no se pueden rotar con hud.image: las teselas "dan vueltas" achicándose y volteándose (como una moneda).
+local FRAME_AT, FRAME_LIFE, BUILD = 1.25, 2.3, 0.45
+local GC, GR = 24, 8
+local TW, TH = CW / GC, CH / GR
+local EP = { x = 760, y = 330 }
+local GRAV, DLIFE = 2300, 1.7
+-- teselas con contenido de cada capa (columna * 100 + fila)
+local OCC = {
+    fondo = { 4, 5, 102, 103, 104, 105, 106, 201, 202, 203, 204, 205, 206, 301, 302, 303, 304, 305, 401, 402, 403, 404, 405, 501, 502, 503, 504, 505, 601, 602, 603, 604, 701, 702, 703 },
+    ventana = { 3, 4, 5, 102, 103, 104, 105, 201, 202, 203, 204, 205, 301, 302, 303, 304, 305, 401, 402, 403, 404, 405, 501, 502, 503, 504, 505, 601, 602, 603, 604, 701 },
+    marco = { 4, 5, 6, 104, 105, 106, 205, 206, 305, 306, 404, 405, 406, 503, 504, 505, 506, 601, 602, 603, 604, 605, 606, 701, 702, 703, 704, 705, 706, 801, 802, 803, 804, 805, 901, 902, 903, 904, 905, 1001, 1002, 1003, 1004, 1005, 1101, 1102, 1103, 1104, 1105, 1201, 1202, 1203, 1204, 1205, 1301, 1302, 1303, 1304, 1305, 1401, 1402, 1403, 1404, 1405, 1501, 1502, 1503, 1504, 1601, 1602, 1603, 1701, 1702, 1703, 1800, 1801, 1802, 1803, 1900, 1901, 1902, 1903, 2000, 2001, 2002, 2003, 2100, 2101, 2102, 2103, 2200, 2201, 2202, 2203, 2300, 2301, 2302, 2303 },
+    tag = { 1404, 1405, 1504, 1505, 1603, 1604, 1605, 1702, 1703, 1704, 1705, 1802, 1803, 1804, 1805, 1902, 1903, 1904, 1905, 2002, 2003, 2004, 2005, 2102, 2103, 2104, 2105, 2202, 2203, 2204, 2205, 2302, 2303 },
 }
-for i = 0, KI.n - 1 do -- cada celda de ki es una pieza
-    FR["ki" .. i] = {
-        c = { KI_CELL[i].x + (KI_CELL[i].lean + KI_CELL[i].w) / 2, (KI_CELL[i].y0 + KI_CELL[i].y1) / 2 }, z = "out",
-        vx = (rnd(i * 3 + 1) - 0.5) * 220, vy = -(60 + rnd(i * 3 + 2) * 170), w = (rnd(i * 3 + 3) - 0.5) * 18, d = 0.04 + 0.025 * i,
-    }
+
+local function fly(cx, cy, seed, tf)
+    local rx, ry = (cx - EP.x) * 0.8, (cy - EP.y) * 1.25
+    local d = math.sqrt(rx * rx + ry * ry)
+    local s = tf - d / 2600 * 0.3
+    if s <= 0 then return 0, 0, 0, 0, 1 end
+    if s >= DLIFE then return nil end
+    local dd = max(d, 80)
+    local sp = (650 + rnd(seed) * 950) * (1.25 - 0.6 * clamp01(d / 1700))
+    local vx = rx / dd * sp + (rnd(seed + 1) - 0.5) * 320
+    local vy = ry / dd * sp * 0.7 - (300 + rnd(seed + 2) * 650)
+    local k = s / DLIFE
+    return s, vx * s, vy * s + 0.5 * GRAV * s * s, k, k > 0.55 and 1 - (k - 0.55) / 0.45 or 1
 end
 
-local function fade_colour(c, f)
-    if f >= 0.999 then return c end
-    return (c & ~0xFF) | floor((c & 0xFF) * f + 0.5)
-end
-
--- un hud que aplica un giro alrededor de (cx, cy), un desplazamiento y un desvanecido a todo lo que se dibuja con él
-local function make_proxy(hud, cx, cy, dx, dy, ang, fade)
+-- fragmento poligonal que gira (rgb = color base; se ennegrece al volar)
+local function shard(hud, v, pts, rgb, seed, tf)
+    local n = #pts // 2
+    local cx, cy = 0, 0
+    for i = 1, n do cx, cy = cx + pts[2 * i - 1] / n, cy + pts[2 * i] / n end
+    local s, dx, dy, k, fade = fly(cx, cy, seed, tf)
+    if not s then return end
+    local ang = s > 0 and (rnd(seed + 7) - 0.5) * 22 * s or 0
     local ca, sa = cos(ang), sin(ang)
-    local function T(x, y)
-        local rx, ry = x - cx, y - cy
-        return cx + dx + rx * ca - ry * sa, cy + dy + rx * sa + ry * ca
+    local q = {}
+    for i = 1, n do
+        local rx, ry = pts[2 * i - 1] - cx, pts[2 * i] - cy
+        q[i] = { v.X(cx + dx + rx * ca - ry * sa), v.Y(cy + dy + rx * sa + ry * ca) }
     end
-    local function C(c) return fade_colour(c, fade) end
-    local function CL(c)
-        if type(c) ~= "table" then return C(c) end
-        local o = {}
-        for i, k in ipairs(c) do o[i] = C(k) end
-        return o
-    end
-    local function PT(list)
-        local o = {}
-        for i, p in ipairs(list) do
-            local x, y = T(p[1], p[2])
-            o[i] = { x, y }
-        end
-        return o
-    end
-    local P = {}
-    function P.fill(x, y, w, h, col)
-        local a1, a2 = T(x, y)
-        local b1, b2 = T(x + w, y)
-        local c1, c2 = T(x + w, y + h)
-        local d1, d2 = T(x, y + h)
-        hud.poly({ { a1, a2 }, { b1, b2 }, { c1, c2 }, { d1, d2 } }, C(col))
-    end
-    function P.line(x1, y1, x2, y2, col, th)
-        local a1, a2 = T(x1, y1)
-        local b1, b2 = T(x2, y2)
-        hud.line(a1, a2, b1, b2, C(col), th)
-    end
-    function P.disc(x, y, r, col) local a, b = T(x, y); hud.disc(a, b, r, C(col)) end
-    function P.circle(x, y, r, col, th) local a, b = T(x, y); hud.circle(a, b, r, C(col), th) end
-    function P.glow(x, y, r, c1, c2) local a, b = T(x, y); hud.glow(a, b, r, C(c1), c2 and C(c2) or nil) end
-    function P.poly(pts, col) hud.poly(PT(pts), C(col)) end
-    function P.path(pts, col, th, closed) hud.path(PT(pts), C(col), th, closed) end
-    function P.band(t, b, ct, cb) hud.band(PT(t), PT(b), CL(ct), cb ~= nil and CL(cb) or nil) end
-    function P.text(x, y, txt, col, size, align, opts)
-        local a, b = T(x, y)
-        local o
-        if opts then
-            o = {}
-            for k, val in pairs(opts) do o[k] = val end
-            for _, k in ipairs({ "outline", "shadow", "bottom" }) do if o[k] then o[k] = C(o[k]) end end
-        end
-        hud.text(a, b, txt, C(col), size, align, o)
-    end
-    function P.portrait(side, x, y, w, h, opts)
-        local a, b = T(x, y)
-        local o = {}
-        for k, val in pairs(opts or {}) do o[k] = val end
-        o.tint = C(o.tint or rgba(255, 255, 255, 1))
-        if o.window then
-            local ddx, ddy = a - x, b - y -- la imagen solo se desplaza
-            local w0 = o.window
-            o.window = { x0 = w0.x0 + ddx, y0 = w0.y0 + ddy, x1 = w0.x1 + ddx, y1 = w0.y1 + ddy }
-        end
-        hud.portrait(side, a, b, w, h, o)
-    end
-    return setmetatable(P, { __index = hud })
-end
-
--- estado de una pieza a los tf segundos: dx, dy, giro, opacidad y segundos desde que salta (nil: ya no existe)
-local function piece_state(id, tf, right)
-    local f = FR[id]
-    local s = tf - f.d
-    if s < 0 then return 0, 0, 0, 1, s end -- aún entera
-    if s >= FRAME_LIFE then return nil end
-    local k = s / FRAME_LIFE
-    local dir = right and -1 or 1
-    local dx = f.vx * S * dir * s
-    local dy = f.vy * S * s + 0.5 * 560 * S * s * s
-    local fade = k > 0.55 and (1 - (k - 0.55) / 0.45) or 1
-    return dx, dy, f.w * dir * s, fade, s
-end
-
-local function sparks(hud, ox, oy, s, seed, n, speed)
-    for i = 0, n - 1 do
-        local sd = seed + i * 5
-        local life = 0.4 + rnd(sd) * 0.45
-        if s < life then
-            local a = rnd(sd + 1) * 2 * pi
-            local sp = (60 + rnd(sd + 2) * 170) * S * speed
-            local vx, vy = cos(a) * sp, sin(a) * sp
-            local g = 360 * S
-            local px, py = ox + vx * s, oy + vy * s + 0.5 * g * s * s
-            local qx, qy = px - vx * 0.045, py - (vy + g * s) * 0.045
-            local k = s / life
-            hud.line(qx, qy, px, py, rgba(255, lerp(250, 70, k), lerp(200, 20, k), 1 - k * k), (2.4 - 1.4 * k) * S)
-        end
+    local ch = lerp(1, 0.4, min(1, k * 1.5))
+    hud.poly(q, rgba(rgb[1] * ch, rgb[2] * ch, rgb[3] * ch, fade))
+    hud.path(q, rgba(6, 12, 22, fade), 7 * K, true)
+    if s > 0 and k < 0.5 and seed % 3 == 0 then
+        hud.glow(v.X(cx + dx), v.Y(cy + dy), 55 * K, rgba(255, 150, 40, 0.35 * (1 - k * 2)), rgba(255, 80, 10, 0.1 * (1 - k * 2)))
     end
 end
 
-local function draw_frame_explosion(hud, V, right, side, f, an, tf, now)
-    local function proxy(id)
-        local dx, dy, ang, fade, s = piece_state(id, tf, right)
-        if not dx then return nil end
-        local fr = FR[id]
-        local v = V[fr.z]
-        return make_proxy(hud, v.X(fr.c[1]), v.Y(fr.c[2]), dx, dy, ang, fade)
-    end
-    local function with(id, fn)
-        local h = proxy(id)
-        if h then fn(h) end
-    end
+local SMOKE_AT = { { 250, 430 }, { 700, 200 }, { 1000, 430 }, { 1350, 260 }, { 1700, 150 }, { 1950, 230 } }
+local FIRE_AT = { { 250, 420 }, { 600, 200 }, { 900, 430 }, { 1300, 250 }, { 1650, 150 }, { 1900, 210 }, { 1100, 350 }, { 1500, 420 } }
 
-    local hasTray = bt3.setting("team") and f.switch_gauge ~= nil and min(f.count or 1, 5) >= 2
-    if hasTray then with("tray", function(h) draw_team_tray(h, V, side, right, f, now, true) end) end
-    with("window", function(h) draw_window(h, V, right, side, f, an, now) end)
-    with("head", function(h) draw_head(h, V); draw_border(h, V) end)
-    with("blast", function(h) draw_blast(h, V, an.blast, f.blast_max or 0, now) end)
-    with("ptop", function(h) draw_plate_top(h, V) end)
-    with("pki", function(h) draw_plate_ki(h, V) end)
-    with("cells", function(h) draw_cells(h, V.inn, 0) end)
-    draw_ki(hud, V.out, an, f, now, function(i) return proxy("ki" .. i) end)
-    if bt3.setting("extras") then with("extras", function(h) draw_status(h, V.inn, f) end) end
+local function draw_frame_explosion(hud, v, right, side, f, an, tf, team, now)
+    local EX, EY = v.X(EP.x), v.Y(EP.y)
+    local order = team and { "fondo", "ventana", "tag", "marco" } or { "fondo", "ventana", "marco" }
 
-    -- destello grande al empezar y fogonazo con chispas en cada pieza al saltar
-    local hv = V.out
-    local hx, hy = hv.X(FR.head.c[1]), hv.Y(FR.head.c[2])
-    if tf < 0.3 then
-        local k = 1 - tf / 0.3
-        hud.glow(hx, hy, 95 * S * (0.7 + 0.5 * (1 - k)), rgba(255, 250, 225, 0.9 * k), rgba(255, 150, 50, 0.5 * k))
-    end
-    if tf < 0.7 then
-        local k = tf / 0.7
-        hud.circle(hx, hy, (10 + 150 * k) * S, rgba(255, 215, 130, 1 - k), (4.5 - 3.5 * k) * S)
-    end
-    local seed = 0
-    for id, fr in pairs(FR) do
-        seed = seed + 17
-        local s = tf - fr.d
-        if s > 0 and s < 0.6 and (id ~= "tray" or hasTray) then
-            local v = V[fr.z]
-            local px, py = v.X(fr.c[1]), v.Y(fr.c[2])
-            if s < 0.2 then
-                local k = 1 - s / 0.2
-                hud.glow(px, py, 34 * S * (1.3 - 0.5 * k), rgba(255, 245, 205, 0.9 * k), rgba(255, 140, 40, 0.45 * k))
+    -- 1) retrato en tiras que salen volando
+    if bt3.setting("portraits") then
+        local zoom = bt3.setting("portrait_zoom") / 100
+        local px, py = bt3.setting("portrait_x"), bt3.setting("portrait_y")
+        for i = 1, #WIN do
+            local w = WIN[i]
+            local s, dx, dy, k, fade = fly((w[2] + w[3]) / 2, w[1] + WIN_H / 2, 900 + i, tf)
+            if s then
+                local a, b = v.X(w[2] + dx), v.X(w[3] + dx)
+                local ch = lerp(1, 0.35, min(1, k * 1.5))
+                hud.portrait(side, v.X(365 + px + dx), v.Y(312 + py + dy), 500 * K * zoom, 0, {
+                    face = true, flip = v.right, band = "grey", tint = rgba(255 * ch, 255 * ch, 255 * ch, fade),
+                    window = { x0 = min(a, b), y0 = v.Y(w[1] + dy), x1 = max(a, b), y1 = v.Y(w[1] + WIN_H + dy) },
+                })
             end
-            sparks(hud, px, py, s, 300 + #id * 11 + seed, 8, 1)
+        end
+    end
+
+    -- 2) capas de imagen en teselas que dan vueltas
+    for _, key in ipairs(order) do
+        if IMG[key] then
+            for _, code in ipairs(OCC[key]) do
+                local c, r = code // 100, code % 100
+                local cx, cy = (c + 0.5) * TW, (r + 0.5) * TH
+                local seed = c * 17 + r * 53 + #key
+                local s, dx, dy, k, fade = fly(cx, cy, seed, tf)
+                if s then
+                    local sx, sy, pad = 1, 1, 0.25
+                    if s > 0 then
+                        sx = cos(s * (4 + rnd(seed + 3) * 10) + rnd(seed + 4) * 6.28)
+                        sy = 0.55 + 0.45 * cos(s * (3 + rnd(seed + 5) * 7) + rnd(seed + 6) * 6.28)
+                        pad = 0
+                    end
+                    local w, h = TW * K * max(abs(sx), 0.08) + pad, TH * K * max(sy, 0.1) + pad
+                    local X, Y = v.X(cx + dx), v.Y(cy + dy)
+                    local ch = min(1, k * 1.6)
+                    hud.image(IMG[key], X - w / 2, Y - h / 2, w, h, {
+                        u0 = c / GC, u1 = (c + 1) / GC, v0 = r / GR, v1 = (r + 1) / GR,
+                        flip = (v.right and true or false) ~= (sx < 0),
+                        tint = rgba(255 * lerp(1, 0.42, ch), 255 * lerp(1, 0.3, ch), 255 * lerp(1, 0.26, ch), fade),
+                    })
+                    if s > 0 and k < 0.55 and seed % 4 == 0 then -- estela de brasa
+                        hud.glow(X, Y, 70 * K, rgba(255, 140, 40, 0.38 * (1 - k / 0.55)), rgba(255, 80, 10, 0.12 * (1 - k / 0.55)))
+                    end
+                end
+            end
+        end
+    end
+
+    -- 3) piezas poligonales: barras de ki, reservas y tarjetas del equipo
+    local kiMax = (f.ki_max or 0) > 0 and f.ki_max or 100000
+    local yAll = f.powered_up and 5 or clamp01((f.ki or 0) / kiMax) * 5
+    local bAll = clamp01((f.max_power or 0) / 30000) * 5
+    for i = 0, 9 do
+        local c, blue = KI_CELL[i], i >= 5
+        local lit = (blue and bAll or yAll) - (blue and i - 5 or i) > 0.5
+        local rgb = lit and ((blue or f.powered_up) and { 110, 210, 255 } or { 255, 235, 60 }) or { 22, 32, 48 }
+        shard(hud, v, slant_pts(c.x, c.x + c.w, KI.y0, c.y1, KI.y1, KI.lean), rgb, 300 + i * 7, tf)
+    end
+    for i = 0, CELL.n - 1 do
+        local x = CELL.x0 + i * CELL.pitch
+        shard(hud, v, { x, CELL.y0, x + CELL.w, CELL.y0, x + CELL.w, CELL.y1, x, CELL.y1 }, { 40, 58, 70 }, 400 + i * 5, tf)
+    end
+    if team then
+        for i = 1, min(f.count or 1, 5) do
+            local xb = CARD.x0 + (i - 1) * CARD.pitch
+            shard(hud, v, slant_pts(xb, xb + CARD.w, CARD.py0, CARD.hy1, CARD.base, CARD.lean), { 16, 26, 46 }, 500 + i * 9, tf)
+        end
+    end
+
+    -- 4) destello, ondas expansivas y rayos desde el centro
+    if tf < 0.5 then
+        local k = 1 - tf / 0.5
+        hud.glow(EX, EY, (800 + 900 * (tf / 0.5)) * K, rgba(255, 255, 240, 0.95 * k), rgba(255, 200, 120, 0.55 * k))
+        hud.glow(EX, EY, 420 * K, rgba(255, 255, 255, 1 * k * k), rgba(255, 220, 140, 0.8 * k * k))
+    end
+    for i = 0, 2 do
+        local s = tf - i * 0.07
+        if s > 0 and s < 0.75 then
+            local k = s / 0.75
+            hud.circle(EX, EY, (120 + 1600 * k) * K, rgba(255, 225, 160, 1 - k), (34 - 26 * k) * K)
+        end
+    end
+    if tf < 0.4 then
+        local k = tf / 0.4
+        for i = 0, 15 do
+            local a = i * pi / 8 + rnd(i + 3) * 0.2
+            local r0, r1 = (80 + 500 * k) * K, (250 + 1700 * k) * K
+            hud.line(EX + cos(a) * r0, EY + sin(a) * r0, EX + cos(a) * r1, EY + sin(a) * r1,
+                     rgba(255, 245 - 70 * k, 210 - 120 * k, 1 - k), (24 - 16 * k) * K)
+        end
+    end
+
+    -- 5) bolas de fuego a lo largo del marco y humo que sube
+    for i, p in ipairs(FIRE_AT) do
+        local s = tf - 0.04 - i * 0.045
+        if s > 0 and s < 0.7 then
+            local k = s / 0.7
+            hud.glow(v.X(p[1]), v.Y(p[2]), (140 + 420 * k) * K, rgba(255, 240, 175, 0.9 * (1 - k)), rgba(255, 105, 20, 0.5 * (1 - k)))
+        end
+    end
+    for i, p in ipairs(SMOKE_AT) do
+        local s = tf - 0.15 - i * 0.05
+        if s > 0 and s < 1.9 then
+            local k = s / 1.9
+            hud.glow(v.X(p[1] + (rnd(i) - 0.5) * 200 * k), v.Y(p[2] - 480 * k), (170 + 330 * k) * K,
+                     rgba(36, 30, 30, 0.42 * (1 - k)), rgba(18, 14, 14, 0.16 * (1 - k)))
+        end
+    end
+
+    -- 6) chispas con estela y ascuas que caen
+    for i = 0, 109 do
+        local life = 0.5 + rnd(i + 900) * 0.95
+        if tf < life then
+            local a = rnd(i + 901) * 2 * pi
+            local sp = 500 + rnd(i + 902) * 1700
+            local vx, vy = cos(a) * sp, sin(a) * sp - 250
+            local px, py = EP.x + vx * tf, EP.y + vy * tf + 0.5 * 1600 * tf * tf
+            local qx, qy = px - vx * 0.045, py - (vy + 1600 * tf) * 0.045
+            local k = tf / life
+            hud.line(v.X(qx), v.Y(qy), v.X(px), v.Y(py), rgba(255, lerp(250, 70, k), lerp(200, 20, k), 1 - k * k), (16 - 10 * k) * K)
+        end
+    end
+    for i = 0, 49 do
+        local s = tf - rnd(i + 1200) * 0.4
+        local life = 1.0 + rnd(i + 1201) * 0.9
+        if s > 0 and s < life then
+            local k = s / life
+            local x0, y0 = 100 + rnd(i + 1202) * 2000, 100 + rnd(i + 1203) * 500
+            local x = x0 + (rnd(i + 1204) - 0.5) * 300 * s
+            local y = y0 - 260 * s + 520 * s * s
+            hud.disc(v.X(x), v.Y(y), (6 + 7 * rnd(i + 1205)) * K * (1 - 0.6 * k), rgba(255, lerp(190, 60, k), lerp(80, 10, k), 1 - k))
         end
     end
 end
-
 
 -- ------------------------------------------------------------------------------------------------- contador de golpes
 -- Recreación del de Infinite World (medido sobre las capturas de referencia; K = unidades del HUD por px de captura).
@@ -1515,78 +981,92 @@ local function draw_combo_iw(hud, right, f, an, now)
 end
 
 local function draw_side(hud, side, right, f, an, now)
-    local V = right and VR or VL
+    local v = view(hud, right)
     local hpMax = (f.hp_max or 0) > 0 and f.hp_max or 10000
     local hp = min(max(f.hp or 0, 0), hpMax)
+    -- prueba: cada 7 s simula la muerte (explosión de la barra y del marco) y luego vuelve todo a la normalidad
+    if bt3.setting("boom_test") and now % 7 < 4.4 then hp = 0 end
     track(an, f, hp, now)
 
-    -- sin vida: primero explota la barra y, cuando acaba, explota el marco entero
     local tf = (hp <= 0 and an.expAt) and (now - an.expAt - FRAME_AT) or nil
     if tf and tf >= 0 then
-        if not an.boomed then -- el sonido suena una sola vez, justo cuando salta el marco
+        if not an.boomed then
             an.boomed = true
-            if bt3.setting("boom") then bt3.audio("boom" .. side, "explosion.wav", false, bt3.setting("boom_vol") / 100) end
+            if bt3.setting("boom") and bt3.audio then
+                bt3.audio("boom" .. side, "explosion.wav", false, bt3.setting("boom_vol") / 100)
+            end
         end
-        if tf < FRAME_LIFE + 0.35 then
-            V.tray = acc_view(hud, right, "team_data_x", "team_data_y") -- (la vista de la bandeja, para la pieza "tray")
-            draw_frame_explosion(hud, V, right, side, f, an, tf, now)
-        end
+        if tf < FRAME_LIFE then draw_frame_explosion(hud, v, right, side, f, an, tf, has_team(f), now) end
         return
     end
-
-    -- Equipo (Tag / 5VS5): sustituye por completo el panel vanilla por la bandeja metálica
-    -- y la barra conectada al medidor real de relevo del motor.
-    local ownTray = f.switch_gauge ~= nil and min(f.count or 1, 5) >= 2
-    if bt3.setting("team") and ownTray then
-        hud.hide_game("team")
-        draw_team_tray(hud, V, side, right, f, now, false)
+    -- temblor previo: todo el marco vibra cada vez más fuerte antes de reventar
+    local bu = (tf and tf > -BUILD) and (tf + BUILD) / BUILD or nil
+    if bu then
+        local A = 3 + 24 * bu * bu
+        local sd = floor(now * 50)
+        local jx, jy = (rnd(sd) - 0.5) * 2 * A, (rnd(sd + 1) - 0.5) * 2 * A
+        local v0 = v
+        v = { right = right, X = function(x) return v0.X(x + jx) end, Y = function(y) return v0.Y(y + jy) end }
     end
 
-    -- de abajo arriba: fondo del personaje > retrato > marco metálico con todas sus piezas
-    draw_window(hud, V, right, side, f, an, now)
-    draw_head(hud, V)
-    draw_blast(hud, V, an.blast, f.blast_max or 0, now)
-    draw_plate_top(hud, V)
-    draw_plate_ki(hud, V)
-    local left = draw_health(hud, V.str, an, hp, hpMax, now)
-    draw_border(hud, V)
-    draw_cells(hud, V.inn, left)
-    draw_ki(hud, V.out, an, f, now)
+    draw_portrait(hud, v, side, f, an, now)
+    layer(hud, v, "ventana")
+    local team = has_team(f)
+    if team then
+        draw_tag_bar(hud, v, f, now) -- la barra se ve por la ventana del acople
+        layer(hud, v, "tag")
+    end
+    layer(hud, v, "marco")
+    local left = draw_health(hud, v, an, hp, now)
+    draw_cells(hud, v, left)
+    draw_ki(hud, v, an, f, now)
+    if bt3.setting("blast") then draw_blast(hud, v, an.blast, f.blast_max or 0, now) end
     if bt3.setting("lightning") then
-        -- rayos azules con el ki al máximo (azul): mientras se carga el poder máximo y, una vez activado el modo potenciado,
-        -- durante todo el estado (se quedan aunque se suelte la carga) hasta que termina; con el amarillo lleno no hay
         local kiMax = (f.ki_max or 0) > 0 and f.ki_max or 100000
-        local powered = f.powered_up and true or false
-        local full = powered or (f.ki or 0) >= kiMax - 1
-        local blueCharge = f.charging and ((f.max_power or 0) > 0 or powered)
-        if powered or (full and blueCharge) then draw_lightning(hud, V, now, true, true) end
+        local full = (f.ki or 0) >= kiMax - 1
+        if f.powered_up or (full and f.charging and (f.max_power or 0) > 0) then draw_lightning(hud, v, now, true, true) end
     end
-    if bt3.setting("extras") then draw_status(hud, V.inn, f) end
-    if bt3.setting("team") and not ownTray then draw_team_cards(hud, side, right, f, now) end
+    if bt3.setting("extras") then draw_status(hud, v, f) end
+    if team then draw_team_cards(hud, v, side, f, now) end
+    if bu then
+        hud.glow(v.X(EP.x), v.Y(EP.y), (300 + 800 * bu) * K, rgba(255, 150 + 70 * bu, 60, 0.10 + 0.30 * bu), rgba(255, 90, 20, 0.05 + 0.15 * bu))
+        draw_lightning(hud, v, now, false, true)
+        if rnd(floor(now * 30)) < 0.35 * bu then
+            hud.glow(v.X(EP.x), v.Y(EP.y), 900 * K, rgba(255, 255, 255, 0.35), rgba(255, 220, 160, 0.15))
+        end
+    end
 end
 
 return {
     name = "Hud Infinite World",
-    version = "3.0.4",
+    version = "4.2.2",
     author = "Dragon LR",
-    description = "El HUD de Dragon Ball Z: Infinite World: placas de acero hasta el borde de la pantalla, retrato, barra de vida verde, "
-        .. "10 celdas de ki: cinco amarillas normales y cinco azules pequeñas que se cargan de abajo arriba, barras de vida verdes con la penúltima amarilla y la última roja (explotan al vaciarse), barra de blast en la curva bajo el retrato y el emblema central con el infinito (o el tiempo).",
+    description = "HUD de Dragon Ball Z: Infinite World con marco en imágenes: retrato tras el cristal, barra de vida, "
+        .. "10 barras de ki, 7 indicadores de reserva, blast, emblema central y contador de golpes.",
     settings = {
         { id = "opacity", label = "Opacidad", type = "slider", min = 30, max = 100, step = 5, default = 100 },
-        { id = "lift", label = "Subir el HUD", type = "slider", min = 0, max = 16, step = 1, default = 11,
-          tip = "Cuánto sube el HUD hacia el borde superior de la pantalla." },
+        { id = "size", label = "Tamaño del HUD", type = "slider", min = 60, max = 105, step = 1, default = 100,
+          tip = "100: el extremo de la barra llega junto al reloj. Menos: el HUD se hace más pequeño." },
+        { id = "top", label = "Margen superior", type = "slider", min = 0, max = 30, step = 1, default = 8 },
         { id = "timer_y", label = "Reloj: ajuste vertical", type = "slider", min = -8, max = 8, step = 1, default = 0,
           tip = "Mueve el número del reloj dentro del círculo, por si en tu fuente queda alto o bajo (cada punto = 0.25 unidades). Positivo: hacia abajo." },
         { id = "timer", label = "Tiempo en el emblema", type = "toggle", default = true,
           tip = "Apagado: el emblema muestra siempre el infinito y el temporizador del juego se queda como está." },
         { id = "portraits", label = "Mostrar retratos", type = "toggle", default = true },
-        { id = "portrait_zoom", label = "Tamaño del retrato", type = "slider", min = 60, max = 150, step = 5, default = 90,
-          tip = "Encuadre del retrato dentro de su ventana." },
+        { id = "portrait_zoom", label = "Tamaño del retrato", type = "slider", min = 60, max = 150, step = 5, default = 100 },
+        { id = "portrait_x", label = "Retrato: horizontal", type = "slider", min = -150, max = 150, step = 5, default = 0,
+          tip = "Positivo: hacia el centro de la pantalla." },
+        { id = "portrait_y", label = "Retrato: vertical", type = "slider", min = -150, max = 150, step = 5, default = 0 },
+        { id = "team_portrait", label = "Equipo: tamaño del retrato", type = "slider", min = 50, max = 130, step = 5, default = 100,
+          tip = "Cuánto del render se ve en cada tarjeta del equipo (se muestra la mitad superior; 100 llena la tarjeta a lo alto)." },
+        { id = "blast", label = "Barra de blast en la curva", type = "toggle", default = true },
         { id = "drain", label = "La vida se vacía", type = "choice",
           choices = { "Desde el centro", "Desde el retrato" }, default = 1 },
         { id = "trail", label = "Rastro del daño recibido", type = "toggle", default = true },
         { id = "boom", label = "Sonido de explosión del marco", type = "toggle", default = true,
           tip = "Reproduce explosion.wav (de la carpeta del mod) cuando explota el marco al quedar sin vida." },
+        { id = "boom_test", label = "Probar explosión (barra y marco)", type = "toggle", default = false,
+          tip = "Simula tu muerte cada 7 segundos para ver la explosión completa sin tener que morir. Apágalo para jugar." },
         { id = "boom_vol", label = "Volumen de la explosión", type = "slider", min = 0, max = 100, step = 5, default = 80 },
         { id = "lightning", label = "Rayos con el ki azul", type = "toggle", default = true,
           tip = "El marco metálico echa rayos azules mientras cargas el poder máximo y se quedan hasta que acaba el estado azul." },
@@ -1597,17 +1077,11 @@ return {
         { id = "combo_y", label = "Contador: vertical", type = "slider", min = -150, max = 250, step = 1, default = 0,
           tip = "Positivo: hacia abajo; negativo: hacia arriba." },
         { id = "extras", label = "Modificadores de estado", type = "toggle", default = true,
-          tip = "Ataque, velocidad, defensa y ki (A, S, D, K) bajo la barra de vida, junto al emblema: flecha verde si suben, roja si bajan." },
+          tip = "Ataque, velocidad, defensa y ki (A, S, D, K) bajo la placa derecha: flecha verde si suben, roja si bajan." },
         { id = "team", label = "Equipo (Tag / 5VS5)", type = "toggle", default = true,
           tip = "En los modos por equipos: los retratos y la vida de los miembros van en la bandeja metálica inferior; el medidor de carga Tag se muestra separado, en la franja superior junto a las barras de ki." },
-        { id = "team_data_x", label = "Personajes: posición horizontal", type = "slider", min = -100, max = 100, step = 1, default = -62,
-          tip = "Mueve solo la bandeja y los datos de los personajes. Positivo: hacia el centro; negativo: hacia el borde." },
-        { id = "team_data_y", label = "Personajes: posición vertical", type = "slider", min = -80, max = 80, step = 1, default = 9,
-          tip = "Mueve solo la bandeja y los datos de los personajes. Positivo: hacia abajo; negativo: hacia arriba." },
-        { id = "team_tag_x", label = "Barra Tag: posición horizontal", type = "slider", min = -100, max = 100, step = 1, default = -50,
-          tip = "Mueve solo la barra Tag superior. Positivo: hacia el centro; negativo: hacia el borde." },
-        { id = "team_tag_y", label = "Barra Tag: posición vertical", type = "slider", min = -80, max = 80, step = 1, default = 6,
-          tip = "Mueve solo la barra Tag superior. Positivo: hacia abajo; negativo: hacia arriba." },
+        { id = "team", label = "Equipo (Tag / 5VS5)", type = "toggle", default = true,
+          tip = "En los modos por equipos: el acople con los 5 miembros, su vida y la barra de Tag con su rótulo." },
     },
 
     on_hud = function(hud, game)
@@ -1621,14 +1095,21 @@ return {
         wasOn = on
         if not on then return end
 
-        S = hud.h / REF_H
-        OXc = (hud.w - REF_W * S) / 2
-        UP = bt3.setting("lift")
-        -- las piezas del extremo se empujan hasta que la punta de la cabeza queda a 3 unidades del borde de la imagen
-        DX = max(0, (OXc + 7 * S - 3) / S)
+        load_images()
+        S = hud.h / 281
+        TOP = bt3.setting("top")
+        -- el HUD crece (proporcionalmente, no solo en largo) hasta que el extremo de la barra queda a ~4 unidades del reloj
+        local fit = hud.w / 2 - 17.8 * S - 4 - MARGIN
+        K = fit * bt3.setting("size") / 100 / 2148
         alphaAll = clamp01((now - enterAt) / 0.2) * bt3.setting("opacity") / 100
+        -- si falta una imagen se avisa y se dejan los medidores del juego
+        if not (IMG.fondo and IMG.ventana and IMG.marco and IMG.tag) then
+            hud.text(8, 40, "Infinite World HUD - " .. tostring(IMG_ERR), rgba(255, 90, 80, 1), 12)
+            return
+        end
 
         hud.hide_game("gauges")
+        if bt3.setting("team") then hud.hide_game("team") end -- la barra Tag del juego: la sustituye la del acople
         if bt3.setting("timer") then hud.hide_game("timer") end
         if bt3.setting("combo") then hud.hide_game("combo") end
 

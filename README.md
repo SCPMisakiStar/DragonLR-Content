@@ -33,12 +33,6 @@ Only distribute content for which the project has the necessary redistribution r
 
 Package imports are integrity-checked against the published manifest before assets are committed.
 
-### Infinite World mods
+### Infinite World HUD
 
-Lua mods for DragonLR that dress the fight in the style of Dragon Ball Z: Infinite World. Install target: `gamedata/mods/Extra/<Folder>/`. They only draw and move the camera of the view; they do not change the fight.
-
-- `mods/InfiniteWorldHUD/` — combat HUD (3.0.4). Needs the game's `hud.hide_game`, `switch_gauge` and fighter data of the current engine.
-- `mods/InfiniteWorldAnnouncements/` — technique announcement (1.9). Needs `move_id`, `move_seq`, `form_name` and `hud.hide_game("technique")`.
-- `mods/Camera2D/` — 2D side camera (1.8). Needs `bt3.split_screen`, `height`, `action_id` and `cam.obstacle`.
-
-An engine without those fields loads the mod but it does not work as intended; the launcher build that offers them includes them.
+`mods/InfiniteWorldHUD/` (4.2.2): combat HUD in the style of Dragon Ball Z: Infinite World, drawn over the picture (four PNG layers, portrait, life with reserve, ki bars, reserve markers, team dock). Install target: `gamedata/mods/Extra/InfiniteWorldHUD/`. It only draws; it does not change the fight. Uses the engine's `hud.hide_game`, fighter data and `bt3.audio`; `explosion.wav` is the sound of the frame explosion (setting `boom`).

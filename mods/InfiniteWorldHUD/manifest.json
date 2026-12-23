@@ -1,18 +1,38 @@
 {
   "id": "infinite-world-hud",
   "name": "Infinite World HUD",
-  "description": "HUD de combate estilo Dragon Ball Z: Infinite World dibujado sobre la imagen: retratos, barra de vida con celdas de reserva, ki en celdas, emblema central y bandeja de equipo (Tag / 5VS5).",
-  "version": "3.0.4",
+  "description": "HUD de combate estilo Dragon Ball Z: Infinite World: marco de tres capas, retrato, vida con reserva, 10 barras de ki, indicadores de reserva y acople de equipo; con efecto de explosión del marco.",
+  "version": "4.2.2",
   "files": [
     {
       "path": "mod.lua",
-      "size": 84590,
-      "sha1": "4016d1cfaaa8528f85f9272715cbeff4a997af89"
+      "size": 60437,
+      "sha1": "d281763dcb6de62030e3e79f146741f2e0be5293"
     },
     {
       "path": "explosion.wav",
       "size": 173390,
       "sha1": "adf4118e81e3f183dd5eee450e05bd8cef580bc7"
+    },
+    {
+      "path": "iw_fondo.png",
+      "size": 19028,
+      "sha1": "df5e6b7ceef96998554200c4faafb3a57645bcb1"
+    },
+    {
+      "path": "iw_marco.png",
+      "size": 170249,
+      "sha1": "36d66a1c00118555e29330d1c84a6cb568b7543a"
+    },
+    {
+      "path": "iw_tag.png",
+      "size": 52722,
+      "sha1": "1b03482aaf4b7c79b180862af163e5c32d2ece87"
+    },
+    {
+      "path": "iw_ventana.png",
+      "size": 80937,
+      "sha1": "8e434b75697731a6590c195f59f854259afebbb6"
     }
   ]
 }
