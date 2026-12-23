@@ -1,0 +1,18 @@
+{
+  "id": "infinite-world-hud",
+  "name": "Infinite World HUD",
+  "description": "HUD de combate estilo Dragon Ball Z: Infinite World dibujado sobre la imagen: retratos, barra de vida con celdas de reserva, ki en celdas, emblema central y bandeja de equipo (Tag / 5VS5).",
+  "version": "3.0.4",
+  "files": [
+    {
+      "path": "mod.lua",
+      "size": 84590,
+      "sha1": "4016d1cfaaa8528f85f9272715cbeff4a997af89"
+    },
+    {
+      "path": "explosion.wav",
+      "size": 173390,
+      "sha1": "adf4118e81e3f183dd5eee450e05bd8cef580bc7"
+    }
+  ]
+}
