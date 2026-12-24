@@ -10,6 +10,16 @@
       "folder": "InfiniteWorldHUD",
       "title": "Infinite World HUD",
       "description": "HUD de combate estilo Dragon Ball Z: Infinite World: marco de tres capas, retrato, vida con reserva, 10 barras de ki, indicadores de reserva y acople de equipo; con efecto de explosión del marco."
+    },
+    {
+      "folder": "InfiniteWorldAnnouncements",
+      "title": "Anuncios Infinite World",
+      "description": "Anuncios de técnicas estilo Infinite World con panel, cinta y cápsulas gráficas."
+    },
+    {
+      "folder": "Camera2D",
+      "title": "Cámara 2D",
+      "description": "Cámara lateral 2D con encuadre compartido y división automática de pantalla."
     }
   ]
 }
