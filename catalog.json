@@ -21,5 +21,25 @@
       "title": "Cámara 2D",
       "description": "Cámara lateral 2D con encuadre compartido y división automática de pantalla."
     }
+  ],
+  "stagePacks": [
+    {
+      "id": "LegendsMaps",
+      "title": "Legends Maps",
+      "description": "Mapas adicionales (.unk) para el selector de escenarios del juego. Se descargan en dos archivos ZIP alojados en Hugging Face.",
+      "version": "1",
+      "archives": [
+        {
+          "name": "Legends maps (1/2)",
+          "url": "https://huggingface.co/datasets/AloneAPP/Contenido-de-Tenkaichi-duo/resolve/main/Legends%20maps.zip",
+          "approxBytes": 188000000
+        },
+        {
+          "name": "Legends maps (2/2)",
+          "url": "https://huggingface.co/datasets/AloneAPP/Contenido-de-Tenkaichi-duo/resolve/main/Legends%20maps2.zip",
+          "approxBytes": 136000000
+        }
+      ]
+    }
   ]
 }
